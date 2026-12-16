@@ -382,7 +382,7 @@ export const ProfileEditPage: React.FC = () => {
                     })}
                     className="w-full px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white text-xs font-mono"
                   />
-                  <span className="text-[10px] text-gray-500 font-mono">11 AM (11:00)</span>
+                  <span className="text-[10px] text-gray-500 font-mono">12 PM (12:30 reach)</span>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-300 block mb-1">Training End</label>
@@ -395,7 +395,7 @@ export const ProfileEditPage: React.FC = () => {
                     })}
                     className="w-full px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white text-xs font-mono"
                   />
-                  <span className="text-[10px] text-gray-500 font-mono">8 PM (20:00)</span>
+                  <span className="text-[10px] text-gray-500 font-mono">6 PM (18:00 leave)</span>
                 </div>
               </div>
             </div>

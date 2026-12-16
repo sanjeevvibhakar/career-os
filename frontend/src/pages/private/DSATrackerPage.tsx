@@ -4,7 +4,7 @@ import {
   RotateCw, PlusCircle, Filter, BookOpen, AlertTriangle, 
   HelpCircle, ChevronRight, Sparkles, X, ChevronDown, ChevronUp
 } from 'lucide-react';
-import { useDsaStore, type DsaAttempt } from '../../stores/dsaStore';
+import { useDsaStore, type DsaAttempt, type FsrsRating } from '../../stores/dsaStore';
 import { MASTER_ROADMAP_TOPICS, type MasterRoadmapTopic } from '../../data/masterRoadmapData';
 import { DSA_PROBLEMS, type DsaProblemSeed } from '../../data/dsaProblems';
 import { soundService } from '../../services/soundService';
@@ -44,7 +44,12 @@ export const DSATrackerPage: React.FC = () => {
     return new Set(dsaStore.attempts.map(a => a.problemId));
   }, [dsaStore.attempts]);
 
+  const [showJavaCheatSheet, setShowJavaCheatSheet] = useState(false);
+  const [mistakeDrafts, setMistakeDrafts] = useState<Record<number, string>>({});
+
   const dueRevisions = dsaStore.getDueRevisions();
+  const fsrsQueue = dsaStore.getFsrsQueue();
+  const fsrsDueCards = fsrsQueue.filter((c) => c.isDue);
 
   // Filtered problems list
   const filteredProblems = useMemo(() => {
@@ -70,9 +75,9 @@ export const DSATrackerPage: React.FC = () => {
       totalSolved,
       totalProblems: DSA_PROBLEMS.length,
       independentRate,
-      dueRevisionsCount: dueRevisions.length,
+      dueRevisionsCount: fsrsDueCards.length > 0 ? fsrsDueCards.length : dueRevisions.length,
     };
-  }, [solvedProblemIds, dsaStore.attempts, dueRevisions]);
+  }, [solvedProblemIds, dsaStore.attempts, dueRevisions, fsrsDueCards.length]);
 
   const [isCustomLog, setIsCustomLog] = useState(false);
   const [customName, setCustomName] = useState('');
@@ -166,7 +171,14 @@ export const DSATrackerPage: React.FC = () => {
           </div>
 
           {/* Simple Stats Pill (No XP, streaks or gamification) */}
-          <div className="flex items-center gap-2 text-xs font-mono">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+            <button
+              type="button"
+              onClick={() => setShowJavaCheatSheet((prev) => !prev)}
+              className="px-3 py-1.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 font-bold cursor-pointer"
+            >
+              {showJavaCheatSheet ? 'Hide Java STL Guide' : '100% Java (C++ STL Map)'}
+            </button>
             <div className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10">
               <span className="text-gray-400">Logged Solved: </span>
               <strong className="text-white">{stats.totalSolved}</strong>
@@ -177,6 +189,19 @@ export const DSATrackerPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {showJavaCheatSheet && (
+          <div className="p-3.5 rounded-xl bg-black/50 border border-blue-500/25 text-[11px] font-mono grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-gray-300">
+            <div><span className="text-gray-500">vector&lt;T&gt; →</span> <strong className="text-blue-300">ArrayList&lt;&gt; / int[]</strong></div>
+            <div><span className="text-gray-500">unordered_map →</span> <strong className="text-blue-300">HashMap&lt;&gt; (getOrDefault)</strong></div>
+            <div><span className="text-gray-500">map / set →</span> <strong className="text-blue-300">TreeMap&lt;&gt; / TreeSet&lt;&gt;</strong></div>
+            <div><span className="text-gray-500">stack/queue/deque →</span> <strong className="text-blue-300">ArrayDeque&lt;&gt;</strong></div>
+            <div><span className="text-gray-500">priority_queue →</span> <strong className="text-blue-300">PriorityQueue&lt;&gt; ((a,b)-&gt;b-a)</strong></div>
+            <div><span className="text-gray-500">pair&lt;int,int&gt; →</span> <strong className="text-blue-300">int[] / record Pair</strong></div>
+            <div><span className="text-gray-500">sort() →</span> <strong className="text-blue-300">Arrays.sort / Collections.sort</strong></div>
+            <div><span className="text-gray-500">Rule:</span> <strong className="text-emerald-300">100% Java DSA + LLD + Backend</strong></div>
+          </div>
+        )}
 
         {/* Navigation Tabs */}
         <div className="flex items-center gap-1.5 pt-2 border-t border-white/5 text-xs font-mono">
@@ -210,10 +235,10 @@ export const DSATrackerPage: React.FC = () => {
                 : 'text-gray-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <span>3. Revisions Due</span>
-            {dueRevisions.length > 0 && (
+            <span>3. FSRS Queue &amp; Mistake Vault</span>
+            {stats.dueRevisionsCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500/30 text-amber-300 font-bold">
-                {dueRevisions.length}
+                {stats.dueRevisionsCount}
               </span>
             )}
           </button>
@@ -510,51 +535,128 @@ export const DSATrackerPage: React.FC = () => {
       )}
 
       {/* ======================================================= */}
-      {/* TAB 3: DUE REVISIONS */}
+      {/* TAB 3: FSRS SPACED REPETITION QUEUE & MISTAKE VAULT */}
       {/* ======================================================= */}
       {activeTab === 'REVISIONS' && (
-        <section className="space-y-3">
-          <div className="p-4 rounded-xl bg-[#0d1017] border border-white/10 text-xs text-gray-300 space-y-1">
-            <h3 className="font-bold text-white text-sm">Spaced Repetition Queue</h3>
-            <p className="text-gray-400">
-              Problems automatically scheduled for revision based on past confidence and mistake notes.
-            </p>
+        <section className="space-y-4">
+          <div className="p-4 rounded-xl bg-[#0d1017] border border-white/10 text-xs text-gray-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-1">
+              <h3 className="font-bold text-white text-sm">
+                FSRS Spaced Repetition Queue &amp; DSA Mistake Vault (100% Java)
+              </h3>
+              <p className="text-gray-400">
+                Tracks Difficulty (D), Stability (S days), and Retrievability (R%) per problem to cut redundant reviews by 20–30%. Sorted by lowest retrievability first.
+              </p>
+            </div>
+            <div className="font-mono text-[11px] shrink-0 px-3 py-1.5 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-300">
+              {fsrsDueCards.length} due / {fsrsQueue.length} active cards
+            </div>
           </div>
 
-          {dueRevisions.length === 0 ? (
+          {fsrsQueue.length === 0 ? (
             <div className="p-8 rounded-2xl bg-[#0d1017] border border-white/10 text-center text-xs text-gray-400 font-mono">
-              ✓ No revisions currently due. Keep practicing new problems from the roadmap!
+              ✓ No FSRS cards yet. Log your first Java DSA problem attempt in Tab 1 or Tab 2 to populate your FSRS queue and Mistake Vault.
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
+              {fsrsQueue.map((card) => {
+                const draftVal = mistakeDrafts[card.problemId] ?? card.mistakeVaultNote ?? '';
+                const ratings: { rating: FsrsRating; label: string; cls: string }[] = [
+                  { rating: 1, label: '1 Again (1d)', cls: 'bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border-rose-500/30' },
+                  { rating: 2, label: '2 Hard', cls: 'bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 border-amber-500/30' },
+                  { rating: 3, label: '3 Good', cls: 'bg-blue-600/20 hover:bg-blue-600/35 text-blue-300 border-blue-500/30' },
+                  { rating: 4, label: '4 Easy', cls: 'bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border-emerald-500/30' },
+                ];
+
+                return (
+                  <div
+                    key={card.problemId}
+                    className={`p-4 rounded-xl border space-y-2.5 text-xs ${
+                      card.isDue
+                        ? 'bg-[#0d1017] border-amber-500/30'
+                        : 'bg-[#0d1017]/60 border-white/10'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-white flex flex-wrap items-center gap-2">
+                          <span>{card.problemName}</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300">
+                            {card.pattern}
+                          </span>
+                          <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-bold ${
+                            card.isDue ? 'bg-amber-500/20 text-amber-300' : 'bg-white/5 text-gray-400'
+                          }`}>
+                            {card.isDue ? 'DUE NOW' : `Next: ${card.nextReviewDate}`}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-gray-400 font-mono mt-1 flex flex-wrap gap-3">
+                          <span>D: <strong className="text-white">{card.difficulty}</strong></span>
+                          <span>S: <strong className="text-white">{card.stability}d</strong></span>
+                          <span>R: <strong className={card.currentRetrievabilityPct < 85 ? 'text-amber-300' : 'text-emerald-400'}>{card.currentRetrievabilityPct}%</strong></span>
+                          <span>Reps: {card.reps} • Lapses: {card.lapses}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {ratings.map((r) => (
+                          <button
+                            key={r.rating}
+                            onClick={() => {
+                              dsaStore.reviewFsrsCard(card.problemId, r.rating, draftVal);
+                              soundService.playCheckSound();
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg border font-mono font-bold text-[11px] transition-colors cursor-pointer ${r.cls}`}
+                          >
+                            {r.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Quick 2-Line Mistake Vault Capture */}
+                    <div className="flex gap-2 items-center">
+                      <input
+                        type="text"
+                        value={draftVal}
+                        onChange={(e) =>
+                          setMistakeDrafts((prev) => ({ ...prev, [card.problemId]: e.target.value }))
+                        }
+                        placeholder="Mistake Vault note (2 lines max: pattern missed / invariant bug)"
+                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-gray-200 text-[11px]"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {dueRevisions.length > 0 && (
+            <div className="pt-2 space-y-2">
+              <div className="text-[11px] font-mono uppercase text-gray-400">
+                Legacy Scheduled Checkpoints ({dueRevisions.length})
+              </div>
               {dueRevisions.map((rev) => (
                 <div
                   key={rev.id}
-                  className="p-3.5 rounded-xl bg-[#0d1017] border border-white/10 flex items-center justify-between gap-3 text-xs"
+                  className="p-3 rounded-xl bg-[#0d1017] border border-white/10 flex items-center justify-between gap-3 text-xs"
                 >
                   <div>
-                    <div className="font-bold text-white flex items-center gap-2">
-                      <span>{rev.problemName}</span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300">
-                        {rev.pattern}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-gray-400 font-mono mt-0.5">
+                    <div className="font-bold text-white">{rev.problemName}</div>
+                    <div className="text-[11px] text-gray-400 font-mono">
                       Revision #{rev.revisionNumber} • Scheduled: {rev.scheduledDate}
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        dsaStore.completeRevision(rev.id, 20, 5, 'PASS_FIRST_TRY');
-                        soundService.playCheckSound();
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-500 transition-colors"
-                    >
-                      Mark Reviewed
-                    </button>
-                  </div>
+                  <button
+                    onClick={() => {
+                      dsaStore.completeRevision(rev.id, 20, 5, 'PASS_FIRST_TRY');
+                      soundService.playCheckSound();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-500 cursor-pointer"
+                  >
+                    Mark Reviewed
+                  </button>
                 </div>
               ))}
             </div>

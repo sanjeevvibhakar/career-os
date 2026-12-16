@@ -14,6 +14,7 @@ import { ExperiencePage } from './pages/public/ExperiencePage';
 import { ContactPage } from './pages/public/ContactPage';
 import { LoginPage } from './pages/public/LoginPage';
 import { ResumePage } from './pages/public/ResumePage';
+import { DemoPage } from './pages/public/DemoPage';
 
 // The 7 Main Private Pages
 import { DashboardPage } from './pages/private/DashboardPage';
@@ -34,6 +35,7 @@ import { CareerSkillTreePage } from './pages/private/CareerSkillTreePage';
 import { ProjectMilestonesPage } from './pages/private/ProjectMilestonesPage';
 import { JobPipelinePage } from './pages/private/JobPipelinePage';
 import { InterviewReadinessPage } from './pages/private/InterviewReadinessPage';
+import { BudgetPage } from './pages/private/BudgetPage';
 
 const PrivateRoute = ({ children }: { children: React.ReactNode }) => {
   const { isAuthenticated } = useAuthStore();
@@ -52,6 +54,9 @@ export const App: React.FC = () => {
           <Route path="/experience" element={<ExperiencePage />} />
           <Route path="/contact" element={<ContactPage />} />
         </Route>
+
+        {/* Zero-Signup Recruiter Live Demo */}
+        <Route path="/demo" element={<DemoPage />} />
 
         {/* ATS Resume View */}
         <Route path="/resume" element={<ResumePage />} />
@@ -90,6 +95,7 @@ export const App: React.FC = () => {
           <Route path="/skills-tree" element={<CareerSkillTreePage />} />
           <Route path="/project-tracker" element={<ProjectMilestonesPage />} />
           <Route path="/job-pipeline" element={<JobPipelinePage />} />
+          <Route path="/budget" element={<BudgetPage />} />
           <Route path="/interview-readiness" element={<InterviewReadinessPage />} />
           <Route path="/journal" element={<JournalPage />} />
           <Route path="/communication" element={<CommunicationPage />} />

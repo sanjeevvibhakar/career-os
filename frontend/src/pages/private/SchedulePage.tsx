@@ -177,6 +177,13 @@ export const SchedulePage: React.FC = () => {
     }
   };
 
+  const handleResetAllDays = () => {
+    if (window.confirm('Reset ALL 7 days to the finalized Career OS timetable?')) {
+      dailyStore.resetAllScheduleToDefaults();
+      soundService.playCheckSound();
+    }
+  };
+
   // Copy active day's timetable to all weekdays (Monday-Friday)
   const handleCopyToWeekdays = () => {
     if (window.confirm(`Copy ${activeDay}'s timetable to all weekdays (Monday through Friday)?`)) {
@@ -244,10 +251,20 @@ export const SchedulePage: React.FC = () => {
             variant="secondary"
             onClick={handleResetToDefaults}
             className="text-xs border-white/10 text-gray-400 hover:text-white"
-            title="Restore default blueprint"
+            title="Restore default blueprint for this day"
           >
             <RotateCcw size={13} className="mr-1.5 text-gray-400" />
-            <span>Reset Blueprint</span>
+            <span>Reset Day</span>
+          </Button>
+
+          <Button
+            variant="secondary"
+            onClick={handleResetAllDays}
+            className="text-xs border-emerald-500/30 text-emerald-300 hover:text-white"
+            title="Restore all 7 days to finalized blueprint"
+          >
+            <RotateCcw size={13} className="mr-1.5 text-emerald-400" />
+            <span>Reset All 7 Days</span>
           </Button>
 
           <Button
@@ -374,6 +391,11 @@ export const SchedulePage: React.FC = () => {
                             {style.label}
                           </span>
                         </div>
+                        {block.rule && (
+                          <div className="text-[11px] text-gray-400 mt-1 leading-snug">
+                            {block.rule}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -407,39 +429,48 @@ export const SchedulePage: React.FC = () => {
             </p>
 
             <div className="space-y-2.5 pt-1 text-xs">
-              <div className="p-2.5 rounded-xl bg-purple-950/20 border border-purple-500/20">
-                <div className="font-bold text-purple-300 flex items-center gap-1">
-                  <Brain size={12} /> 08:30 – 10:15 (Morning DSA Deep Block)
+              <div className="p-2.5 rounded-xl bg-emerald-950/20 border border-emerald-500/20">
+                <div className="font-bold text-emerald-300 flex items-center gap-1">
+                  <Sun size={12} /> 06:30 – 08:15 (Mindfulness, Fuel & Society Gym)
                 </div>
                 <div className="text-[11px] text-gray-400 mt-0.5">
-                  Fresh cognitive bandwidth for algorithmic problem solving before the office shift begins.
+                  Zero phone 60m, 06:35 pre-workout fuel, Kristal Citrine gym (Wed = 20m mobility) + high-protein breakfast.
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-purple-950/20 border border-purple-500/20">
+                <div className="font-bold text-purple-300 flex items-center gap-1">
+                  <Brain size={12} /> 08:15 – 10:15 (Switch Engine Laptop Block)
+                </div>
+                <div className="text-[11px] text-gray-400 mt-0.5">
+                  Mon/Wed/Fri: Java 25, Spring Boot 4.2, PostgreSQL, Linux/Docker. Tue/Thu: Java DSA + FSRS.
                 </div>
               </div>
 
               <div className="p-2.5 rounded-xl bg-blue-950/20 border border-blue-500/20">
                 <div className="font-bold text-blue-300 flex items-center gap-1">
-                  <Briefcase size={12} /> 11:00 – 20:00 (TCS Training Shift)
+                  <Briefcase size={12} /> 12:30 – 18:00 (TCS Office Wall + 17:55 Shutdown)
                 </div>
                 <div className="text-[11px] text-gray-400 mt-0.5">
-                  Office workplace training period on React Native frontend development.
+                  100% TCS work & React / React Native (zero DSA/Java). 17:55 note closes mental context.
                 </div>
               </div>
 
               <div className="p-2.5 rounded-xl bg-purple-950/20 border border-purple-500/20">
                 <div className="font-bold text-purple-300 flex items-center gap-1">
-                  <Zap size={12} /> 20:45 – 22:15 (Evening Backend & System Design)
+                  <Zap size={12} /> 20:30 – 21:15 (Consolidation / Wed Spillover)
                 </div>
                 <div className="text-[11px] text-gray-400 mt-0.5">
-                  90-minute uninterrupted deep work block dedicated to Spring Boot & System Design.
+                  1 FSRS review / SQL-Linux lab / MVD toggle. Wednesday = zero-guilt Mon/Tue catch-up only.
                 </div>
               </div>
 
               <div className="p-2.5 rounded-xl bg-emerald-950/20 border border-emerald-500/20">
                 <div className="font-bold text-emerald-300 flex items-center gap-1">
-                  <Moon size={12} /> 22:45 – 06:30 (Sleep Hard Stop)
+                  <Moon size={12} /> 22:15 Sunset & 22:45 – 06:30 Sleep
                 </div>
                 <div className="text-[11px] text-gray-400 mt-0.5">
-                  Deep sleep consolidates neural connections and physical recovery.
+                  Hard digital sunset at 22:15, 3-line shutdown at 22:30, ~7h 45m sleep for recovery.
                 </div>
               </div>
             </div>

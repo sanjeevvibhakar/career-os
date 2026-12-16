@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
@@ -8,7 +8,7 @@ import { evaluateRoleMatch } from '../../engine/roleMatchingEngine';
 import type { JobOpportunity, JobApplicationState } from '../../types/career';
 import { 
   Briefcase, Plus, ExternalLink, ShieldCheck, CheckCircle2, 
-  AlertCircle, ChevronRight, IndianRupee, MapPin, Building2, Trash2, Edit2 
+  AlertCircle, ChevronRight, IndianRupee, MapPin, Building2, Trash2, Edit2, Clock 
 } from 'lucide-react';
 
 const PIPELINE_COLUMNS: { state: JobApplicationState; label: string; color: string }[] = [
@@ -21,10 +21,22 @@ const PIPELINE_COLUMNS: { state: JobApplicationState; label: string; color: stri
 ];
 
 export const JobPipelinePage: React.FC = () => {
-  const { jobs, skills, profile, addJob, updateJobStatus, deleteJob } = useCareerStore();
+  const { jobs, skills, profile, addJob, updateJobStatus, deleteJob, updateProfile } = useCareerStore();
 
   const [selectedJobId, setSelectedJobId] = useState<string | null>(jobs[0]?.id || null);
   const [addJobModalOpen, setAddJobModalOpen] = useState(false);
+  const [windowFilter, setWindowFilter] = useState<'ALL' | '09:30–11:30 AM' | 'Post-19:30 PM'>('ALL');
+  const [corridorFilter, setCorridorFilter] = useState<string>('ALL');
+
+  const filteredJobs = useMemo(() => {
+    return jobs.filter((j) => {
+      const matchWindow = windowFilter === 'ALL' || j.interviewWindow === windowFilter;
+      const matchCorridor = corridorFilter === 'ALL' || j.corridor === corridorFilter;
+      return matchWindow && matchCorridor;
+    });
+  }, [jobs, windowFilter, corridorFilter]);
+
+  const leaveBankDays = profile.leaveBankDays ?? 0;
 
   // New Job Form State
   const [newCompany, setNewCompany] = useState('');
@@ -85,14 +97,14 @@ export const JobPipelinePage: React.FC = () => {
               Target CTC: ₹{profile.targetCareer.targetCtcMinLpa}–{profile.targetCareer.targetCtcMaxLpa} LPA
             </span>
             <span className="text-xs text-gray-400 font-mono">
-              Target Window: May–June 2027
+              Active Outreach: Mid-Feb 2027 (90-Day Notice Buffer) • Target: May 2027
             </span>
           </div>
           <h1 className="text-2xl font-black text-white mt-1">
-            Target Role & Job Pipeline
+            30-Target Bengaluru Pipeline &amp; Operational Rules
           </h1>
           <p className="text-sm text-gray-400 mt-1">
-            {profile.targetCareer.primaryIdentity} • Grounded matching against real JD requirements.
+            Positioning: <strong className="text-gray-200">{profile.targetCareer.primaryIdentity}</strong>
           </p>
         </div>
 
@@ -106,13 +118,94 @@ export const JobPipelinePage: React.FC = () => {
         </Button>
       </div>
 
+      {/* Career Switch Operational Rules + Leave Bank */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div className="p-4 rounded-2xl bg-[#0d1017] border border-blue-500/25 space-y-1">
+          <div className="font-mono font-bold text-blue-300 flex items-center gap-1.5">
+            <Clock size={14} />
+            <span>Interview Scheduling Windows</span>
+          </div>
+          <p className="text-gray-300 leading-relaxed">
+            Strictly offer <strong>09:30–11:30 AM</strong> (take Rapido to metro/office after to save 30m walk) or <strong>Post-19:30 PM</strong>. Zero collision with 12:30–18:00 no-laptop shift.
+          </p>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#0d1017] border border-emerald-500/25 space-y-1">
+          <div className="font-mono font-bold text-emerald-300 flex items-center justify-between">
+            <span>Leave Bank (Dec–Feb Target: 3–4d)</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => updateProfile({ leaveBankDays: Math.max(0, leaveBankDays - 1) })}
+                className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              >
+                -
+              </button>
+              <span className="text-white">{leaveBankDays}d</span>
+              <button
+                type="button"
+                onClick={() => updateProfile({ leaveBankDays: leaveBankDays + 1 })}
+                className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+          </div>
+          <p className="text-gray-300 leading-relaxed">
+            Hoard 3–4 casual/earned leaves between Dec and Feb strictly for multi-round final interview loops.
+          </p>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#0d1017] border border-amber-500/25 space-y-1">
+          <div className="font-mono font-bold text-amber-300">
+            Timeline Guardrails
+          </div>
+          <p className="text-gray-300 leading-relaxed">
+            <strong>Mid-Jan:</strong> Refresh LinkedIn &amp; Naukri (beats indexing lag). <strong>Mid-Feb:</strong> Launch referrals + calibration rounds (absorbs 90-day TCS notice).
+          </p>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+        <span className="text-gray-400">Window:</span>
+        {(['ALL', '09:30–11:30 AM', 'Post-19:30 PM'] as const).map((w) => (
+          <button
+            key={w}
+            onClick={() => setWindowFilter(w)}
+            className={`px-2.5 py-1 rounded-lg border cursor-pointer ${
+              windowFilter === w
+                ? 'bg-blue-600 text-white border-blue-500 font-bold'
+                : 'bg-white/5 text-gray-400 border-white/10 hover:text-white'
+            }`}
+          >
+            {w}
+          </button>
+        ))}
+
+        <span className="text-gray-400 ml-2">Corridor:</span>
+        {['ALL', 'Purple Line / Whitefield', 'ORR / Bellandur', 'Indiranagar', 'HSR / Koramangala'].map((c) => (
+          <button
+            key={c}
+            onClick={() => setCorridorFilter(c)}
+            className={`px-2.5 py-1 rounded-lg border cursor-pointer ${
+              corridorFilter === c
+                ? 'bg-emerald-600 text-white border-emerald-500 font-bold'
+                : 'bg-white/5 text-gray-400 border-white/10 hover:text-white'
+            }`}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+
       {/* Main Grid: Pipeline List & Match Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Job Pipeline Cards */}
         <div className="lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
             <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
-              Tracked Opportunities ({jobs.length})
+              Tracked Bengaluru Targets ({filteredJobs.length} of {jobs.length})
             </h2>
             <div className="text-xs text-gray-500 font-mono">
               Saved → Preparing → Applied → OA → Interview → Offer
@@ -120,7 +213,7 @@ export const JobPipelinePage: React.FC = () => {
           </div>
 
           <div className="space-y-3">
-            {jobs.map((job) => {
+            {filteredJobs.map((job) => {
               const isSelected = selectedJob?.id === job.id;
               const match = evaluateRoleMatch(job, skills);
 
@@ -144,8 +237,18 @@ export const JobPipelinePage: React.FC = () => {
                         </span>
                       </div>
                       <div className="text-xs text-gray-300">{job.role}</div>
-                      <div className="text-[11px] text-gray-400 flex items-center gap-2">
+                      <div className="text-[11px] text-gray-400 flex flex-wrap items-center gap-2">
                         <span>{job.location}</span>
+                        {job.interviewWindow && (
+                          <span className="px-1.5 py-0.2 rounded bg-blue-500/15 text-blue-300 font-mono text-[10px]">
+                            {job.interviewWindow}
+                          </span>
+                        )}
+                        {job.corridor && (
+                          <span className="px-1.5 py-0.2 rounded bg-purple-500/15 text-purple-300 font-mono text-[10px]">
+                            {job.corridor}
+                          </span>
+                        )}
                         {job.compensation.totalLpa && (
                           <>
                             <span>•</span>

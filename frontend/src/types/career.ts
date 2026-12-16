@@ -181,7 +181,9 @@ export interface FlagshipProjectTracker {
   currentVersion: 'v1' | 'v2' | 'v3' | 'v4';
   repositoryUrl?: string;
   liveUrl?: string;
-  architectureType: 'Modular Monolith (Spring Boot 3 + PostgreSQL)';
+  architectureType:
+    | 'Modular Monolith (Java 25 + Spring Boot 4.2 + PostgreSQL pgvector)'
+    | 'Modular Monolith (Spring Boot 3 + PostgreSQL)';
   versions: {
     version: 'v1' | 'v2' | 'v3' | 'v4';
     title: string;
@@ -232,6 +234,9 @@ export interface JobOpportunity {
   };
   notes: string;
   followUpActions: string[];
+  interviewWindow?: '09:30–11:30 AM' | 'Post-19:30 PM' | 'FLEXIBLE';
+  corridor?: string;
+  companyTier?: 'TIER_1_PRODUCT' | 'FINTECH_UNICORN' | 'GROWTH_PRODUCT' | 'GLOBAL_GCC';
   createdAt: string;
   updatedAt: string;
 }
@@ -296,10 +301,16 @@ export interface CareerProfileSettings {
     targetDate: string; // '2027-06-01'
   };
   studyAvailability: {
-    weekdayStudyMinutes: number; // 100 min total (45m DSA, 45m Java, 10m Comm)
-    weekendStudyMinutes: number; // 300 min total
-    minimumViableDayMinutes: number; // 30 min (for high-fatigue days)
+    weekdayStudyMinutes: number; // ~165 min total (120m Morning Laptop + 45m Evening Consolidation)
+    weekendStudyMinutes: number; // ~225 min total (180m Sat Sprint + 45m Sun Review)
+    minimumViableDayMinutes: number; // 15-20 min (for MVD mode)
   };
+  gatePrepPaused?: boolean;
+  gateResumeDate?: string;
+  dsaLanguage?: 'JAVA' | 'CPP';
+  positioningStatement?: string;
+  interviewWindows?: string[];
+  leaveBankDays?: number;
 }
 
 export interface IntelligenceRecommendation {

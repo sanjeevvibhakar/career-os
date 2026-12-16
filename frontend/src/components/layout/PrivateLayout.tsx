@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useLocation, Outlet, useNavigate } from 'react-router-dom';
 import { 
   Home, Map, Brain, Code, Building2, Dumbbell, Clock, 
-  Menu, X, LogOut, ExternalLink, User
+  Menu, X, LogOut, ExternalLink, User, Wallet, Briefcase, BookOpen, Layers
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { ThemeToggle } from '../shared/ThemeToggle';
@@ -82,7 +82,15 @@ export const PrivateLayout: React.FC = () => {
     },
   ];
 
+  const switchLifestyleItems = [
+    { name: 'Budget & Buyout Float', path: '/budget', icon: <Wallet size={16} /> },
+    { name: '30-Target Job Tracker', path: '/job-pipeline', icon: <Briefcase size={16} /> },
+    { name: 'Offline Flashcards', path: '/flashcards', icon: <Layers size={16} /> },
+    { name: 'Daily Journal', path: '/journal', icon: <BookOpen size={16} /> },
+  ];
+
   const bottomItems = [
+    { name: 'Recruiter Live /demo', path: '/demo', icon: <ExternalLink size={16} /> },
     { name: 'Profile & Settings', path: '/profile', icon: <User size={16} /> },
     { name: 'Public Site', path: '/', icon: <ExternalLink size={16} /> },
   ];
@@ -148,6 +156,32 @@ export const PrivateLayout: React.FC = () => {
                 <span className="text-[10px] font-mono text-gray-600 ml-1">
                   0{index + 1}
                 </span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="px-3 pt-4 text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">
+          Switch & Lifestyle
+        </div>
+        <nav className="space-y-1" aria-label="Switch and Lifestyle Modules">
+          {switchLifestyleItems.map((item) => {
+            const active = isItemActive(item);
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                onClick={() => setSidebarOpen(false)}
+                className={`flex items-center px-3.5 py-2 rounded-xl font-medium transition-all text-xs min-h-[38px] ${
+                  active
+                    ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 font-semibold'
+                    : 'text-gray-400 hover:bg-white/5 hover:text-white'
+                }`}
+              >
+                <span className={`mr-3 ${active ? 'text-emerald-400' : 'text-gray-500'}`}>
+                  {item.icon}
+                </span>
+                <span className="truncate flex-1">{item.name}</span>
               </Link>
             );
           })}

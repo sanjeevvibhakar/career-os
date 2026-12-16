@@ -1,15 +1,18 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { 
   Check, ArrowRight, Clock, Map, CheckCircle2, Circle, 
   AlertCircle, ChevronDown, ChevronUp, RotateCcw, BookOpen, 
-  ExternalLink, Calendar, HelpCircle, MessageSquare
+  ExternalLink, Calendar, HelpCircle, MessageSquare, Zap,
+  Sparkles, ShieldCheck, Wallet, Briefcase, BatteryLow
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { 
   useDailyPlannerStore, 
   type DailyTaskItem 
 } from '../../stores/dailyPlannerStore';
+import { useDailyStore } from '../../stores/dailyStore';
+import { useDsaStore } from '../../stores/dsaStore';
 import { MASTER_ROADMAP_TOPICS, type RoadmapTrack, type TopicStatus } from '../../data/masterRoadmapData';
 import { soundService } from '../../services/soundService';
 
@@ -17,8 +20,57 @@ export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { userName } = useAuthStore();
   const dailyPlannerStore = useDailyPlannerStore();
+  const dailyStore = useDailyStore();
+  const dsaStore = useDsaStore();
 
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayDayName = useMemo(() => {
+    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    return days[new Date().getDay()];
+  }, []);
+
+  const [nowMinutes, setNowMinutes] = useState(() => {
+    const n = new Date();
+    return n.getHours() * 60 + n.getMinutes();
+  });
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const n = new Date();
+      setNowMinutes(n.getHours() * 60 + n.getMinutes());
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const todayBlocks = dailyStore.getScheduleForDay(todayDayName);
+  const currentBlock = useMemo(() => {
+    for (const block of todayBlocks) {
+      const parts = block.time.split('-').map((p) => p.trim());
+      if (parts.length !== 2) continue;
+      const [h1, m1] = parts[0].split(':').map(Number);
+      const [h2, m2] = parts[1].split(':').map(Number);
+      const start = h1 * 60 + (m1 || 0);
+      const end = h2 * 60 + (m2 || 0);
+      if (end > start && nowMinutes >= start && nowMinutes < end) {
+        return block;
+      }
+      if (end < start && (nowMinutes >= start || nowMinutes < end)) {
+        return block;
+      }
+    }
+    return todayBlocks[0] || null;
+  }, [todayBlocks, nowMinutes]);
+
+  const isMvdActive = dailyStore.isMvdMode(todayStr);
+  const mindfulness = dailyStore.getMindfulnessLog(todayStr);
+  const fsrsDueCount = dsaStore.getFsrsQueue(todayStr).filter((c) => c.isDue).length;
+  const legacyDueCount = dsaStore.getDueRevisions().length;
+  const totalDsaDueCount = fsrsDueCount > 0 ? fsrsDueCount : legacyDueCount;
+
+  const [tcsShutdownDraft, setTcsShutdownDraft] = useState(mindfulness.tcsShutdownNote);
+  const [eveningWinDraft, setEveningWinDraft] = useState(mindfulness.eveningWin);
+  const [eveningLessonDraft, setEveningLessonDraft] = useState(mindfulness.eveningLesson);
+  const [tomorrowPriorityDraft, setTomorrowPriorityDraft] = useState(mindfulness.tomorrowPriority);
   const todayFormatted = useMemo(() => {
     return new Date().toLocaleDateString('en-US', { 
       weekday: 'long', 
@@ -86,19 +138,240 @@ export const DashboardPage: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs text-gray-400 font-mono mt-0.5">
-            {todayFormatted} • TCS Shift: 11:00 AM – 8:00 PM
+            {todayFormatted} • Home Switch Engine: 08:15–10:15 • TCS Office: 12:30–18:00 (100% React/RN)
           </p>
         </div>
 
-        <Link
-          to="/roadmap"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-400 hover:text-blue-300 transition-colors self-start sm:self-center bg-blue-500/10 px-3 py-1.5 rounded-lg border border-blue-500/20"
-        >
-          <Map size={14} />
-          <span>View Master Roadmap</span>
-          <ArrowRight size={12} />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          <button
+            onClick={() => {
+              dailyStore.toggleMvdMode(todayStr);
+              soundService.playCheckSound();
+            }}
+            className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg border transition-all cursor-pointer ${
+              isMvdActive
+                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+            }`}
+            title="Minimum Viable Day: collapses dashboard to 1 FSRS DSA review + 3-line shutdown note"
+          >
+            <BatteryLow size={14} />
+            <span>{isMvdActive ? 'MVD Mode: ON' : 'MVD Toggle'}</span>
+          </button>
+
+          <Link
+            to="/roadmap"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-400 hover:text-blue-300 transition-colors bg-blue-500/10 px-3 py-1.5 rounded-lg border border-blue-500/20"
+          >
+            <Map size={14} />
+            <span>4-Sprint Roadmap</span>
+            <ArrowRight size={12} />
+          </Link>
+        </div>
       </header>
+
+      {/* ========================================================= */}
+      {/* "RIGHT NOW" ACTIVE BLOCK CARD (Laptop Deep-Work Mode)     */}
+      {/* ========================================================= */}
+      {currentBlock && (
+        <section aria-label="Right Now Active Block">
+          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-blue-950/50 via-[#0d1017] to-purple-950/40 border border-blue-500/35 space-y-2.5 shadow-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 text-[11px] font-mono font-bold border border-blue-500/30">
+                <Zap size={12} className="animate-pulse" />
+                <span>RIGHT NOW • {todayDayName} ({currentBlock.time})</span>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] font-mono">
+                <Link to="/budget" className="text-emerald-300 hover:underline flex items-center gap-1">
+                  <Wallet size={12} /> Budget
+                </Link>
+                <span className="text-gray-600">•</span>
+                <Link to="/job-pipeline" className="text-blue-300 hover:underline flex items-center gap-1">
+                  <Briefcase size={12} /> 30 Targets
+                </Link>
+              </div>
+            </div>
+
+            <div className="text-base sm:text-lg font-black text-white">
+              {currentBlock.activity}
+            </div>
+            {currentBlock.rule && (
+              <p className="text-xs text-gray-300 leading-relaxed">
+                {currentBlock.rule}
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-mono">
+              <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-gray-300">
+                06:35 Fuel: Banana + 5–6 almonds / black coffee
+              </span>
+              {todayDayName === 'Wednesday' && (
+                <span className="px-2 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300">
+                  Wednesday: Mandatory 20m Mobility + 20:30 Zero-Guilt Spillover Slot
+                </span>
+              )}
+              <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-300">
+                GATE CS/DA: Paused until May 2027
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* 30-SECOND DAILY MINDFULNESS & SHUTDOWN HABITS CARD        */}
+      {/* ========================================================= */}
+      <section aria-label="30-Second Mindfulness and Habit Capture">
+        <div className="p-4 sm:p-5 rounded-2xl bg-[#0d1017] border border-white/10 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1.5 font-mono">
+              <Sparkles size={14} />
+              <span>30-Second Mindfulness, TCS Shutdown & Evening Log</span>
+            </h2>
+            <span className="text-[11px] font-mono text-gray-400">
+              FSRS DSA Due: <strong className="text-purple-300">{totalDsaDueCount}</strong>
+            </span>
+          </div>
+
+          {/* 3-Tap Habit Checkboxes */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+            {[
+              { key: 'morningBreathworkDone' as const, label: '06:30 Breathwork (No Phone 60m)' },
+              { key: 'preWorkoutFuelDone' as const, label: '06:35 Pre-Workout Fuel' },
+              { key: 'afternoonResetDone' as const, label: '15:45 Office Eye/Breath Reset' },
+              { key: 'wednesdayMobilityDone' as const, label: 'Mobility / Stretch' },
+              { key: 'digitalSunsetDone' as const, label: '22:15 Digital Sunset' },
+            ].map((habit) => {
+              const checked = mindfulness[habit.key];
+              return (
+                <button
+                  key={habit.key}
+                  type="button"
+                  onClick={() => {
+                    dailyStore.saveMindfulnessLog(todayStr, { [habit.key]: !checked });
+                    soundService.playCheckSound();
+                  }}
+                  className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2 cursor-pointer ${
+                    checked
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200 font-semibold'
+                      : 'bg-white/[0.02] border-white/10 text-gray-400 hover:text-white'
+                  }`}
+                >
+                  <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                    checked ? 'bg-emerald-500 border-emerald-400 text-white' : 'border-white/20'
+                  }`}>
+                    {checked && <Check size={11} />}
+                  </span>
+                  <span className="leading-tight">{habit.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 17:55 TCS Shutdown + 22:30 3-Line Shutdown Inputs */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1 text-xs">
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5 space-y-1.5">
+              <label className="text-[11px] font-mono font-bold text-blue-300 block">
+                17:55 TCS Shutdown Note (Next React/Office Step)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={tcsShutdownDraft}
+                  onChange={(e) => setTcsShutdownDraft(e.target.value)}
+                  placeholder="e.g. Wire React Native FlatList pagination tomorrow at 12:30"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-white text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    dailyStore.saveMindfulnessLog(todayStr, { tcsShutdownNote: tcsShutdownDraft });
+                    soundService.playCheckSound();
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5 space-y-1.5">
+              <label className="text-[11px] font-mono font-bold text-emerald-300 block">
+                22:30 Evening Shutdown (1 Win • 1 Lesson • Tomorrow #1)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <input
+                  type="text"
+                  value={eveningWinDraft}
+                  onChange={(e) => setEveningWinDraft(e.target.value)}
+                  placeholder="1 Win today"
+                  className="px-2 py-1.5 rounded-lg bg-black/40 border border-white/10 text-white text-[11px]"
+                />
+                <input
+                  type="text"
+                  value={eveningLessonDraft}
+                  onChange={(e) => setEveningLessonDraft(e.target.value)}
+                  placeholder="1 Lesson"
+                  className="px-2 py-1.5 rounded-lg bg-black/40 border border-white/10 text-white text-[11px]"
+                />
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    value={tomorrowPriorityDraft}
+                    onChange={(e) => setTomorrowPriorityDraft(e.target.value)}
+                    placeholder="08:15 #1"
+                    className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-black/40 border border-white/10 text-white text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dailyStore.saveMindfulnessLog(todayStr, {
+                        eveningWin: eveningWinDraft,
+                        eveningLesson: eveningLessonDraft,
+                        tomorrowPriority: tomorrowPriorityDraft,
+                      });
+                      soundService.playCheckSound();
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
+                  >
+                    Log
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {isMvdActive ? (
+        <section aria-label="Minimum Viable Day Focused View" className="p-5 rounded-2xl bg-amber-950/20 border border-amber-500/30 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-amber-200 flex items-center gap-2">
+              <ShieldCheck size={16} className="text-amber-400" />
+              <span>Minimum Viable Day (MVD) Active — Protect Your Streak Without Burnout</span>
+            </h2>
+            <button
+              onClick={() => dailyStore.toggleMvdMode(todayStr)}
+              className="text-xs text-amber-300 underline cursor-pointer"
+            >
+              Restore Full View
+            </button>
+          </div>
+          <p className="text-xs text-gray-300">
+            Low-energy protocol: complete just <strong>1 FSRS DSA review</strong> and your <strong>22:30 3-line shutdown note</strong> above. Everything else can wait until tomorrow or Wednesday&apos;s spillover slot.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/dsa"
+              className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <span>Open 1 FSRS DSA Review ({totalDsaDueCount} due)</span>
+              <ArrowRight size={13} />
+            </Link>
+          </div>
+        </section>
+      ) : (
+        <>
 
       {/* ========================================================= */}
       {/* C. SIMPLE COMPLETION TRACKER */}
@@ -205,6 +478,8 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
       </section>
+        </>
+      )}
 
       {/* ========================================================= */}
       {/* B. TODAY'S TASKS (3 CLEAR LEARNING CATEGORIES) */}

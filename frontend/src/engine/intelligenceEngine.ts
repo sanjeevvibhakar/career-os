@@ -72,7 +72,7 @@ export function computeIntelligenceRecommendations(input: IntelligenceInput): En
   } else if (isOfficeHours) {
     circadianPhase = 'OFFICE_TRAINING';
     availableSessionMinutes = 30;
-    contextMessage = `Office Hours (${profile.officeTrainingSchedule.startHour}:00 - ${profile.officeTrainingSchedule.endHour}:00): React Native assignment training. Independent study paused to protect job performance.`;
+    contextMessage = `TCS Office (${profile.officeTrainingSchedule.startHour}:30 - ${profile.officeTrainingSchedule.endHour}:00): 100% office work & React/React Native. Zero DSA or Java at office to protect manager goodwill and prevent burnout.`;
   } else if (currentHour >= 5 && currentHour < profile.officeTrainingSchedule.startHour) {
     circadianPhase = 'EARLY_MORNING_DEEP_WORK';
     availableSessionMinutes = fatigueLevel >= 4 ? 30 : 60;

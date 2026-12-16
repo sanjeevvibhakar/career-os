@@ -48,16 +48,143 @@ export interface PatternPerformance {
   isWeak: boolean;
 }
 
+export type FsrsRating = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
+export type FsrsCardState = 'NEW' | 'LEARNING' | 'REVIEW' | 'RELEARNING';
+
+export interface FsrsCard {
+  problemId: number;
+  difficulty: number; // D in [1.0, 10.0]
+  stability: number; // S in days (> 0)
+  retrievability: number; // R in [0, 1]
+  reps: number;
+  lapses: number;
+  state: FsrsCardState;
+  lastReviewDate: string; // YYYY-MM-DD
+  nextReviewDate: string; // YYYY-MM-DD
+  mistakeVaultNote?: string;
+  language: 'JAVA' | 'CPP';
+}
+
+export interface FsrsDueItem extends FsrsCard {
+  problemName: string;
+  topicName: string;
+  pattern: string;
+  problemDifficulty: 'EASY' | 'MEDIUM' | 'HARD';
+  currentRetrievabilityPct: number;
+  isDue: boolean;
+}
+
+const FSRS_FACTOR = 19 / 81;
+const FSRS_DECAY = -0.5;
+
+export function computeFsrsRetrievability(stabilityDays: number, elapsedDays: number): number {
+  if (elapsedDays <= 0) return 1;
+  const safeS = Math.max(0.5, stabilityDays);
+  return Math.max(0, Math.min(1, Math.pow(1 + FSRS_FACTOR * (elapsedDays / safeS), FSRS_DECAY)));
+}
+
+function addDaysUtc(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + Math.max(1, Math.round(days)));
+  return dt.toISOString().split('T')[0];
+}
+
+function daysBetweenUtc(fromDateStr: string, toDateStr: string): number {
+  const [y1, m1, d1] = fromDateStr.split('-').map(Number);
+  const [y2, m2, d2] = toDateStr.split('-').map(Number);
+  const t1 = Date.UTC(y1, m1 - 1, d1);
+  const t2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.max(0, Math.round((t2 - t1) / 86_400_000));
+}
+
+export function scheduleFsrsCard(
+  prev: FsrsCard | null,
+  problemId: number,
+  rating: FsrsRating,
+  todayStr: string = new Date().toISOString().split('T')[0],
+  mistakeVaultNote?: string
+): FsrsCard {
+  const clampD = (val: number) => Math.round(Math.min(10, Math.max(1, val)) * 100) / 100;
+  const round2 = (val: number) => Math.round(val * 100) / 100;
+
+  if (!prev) {
+    const initStabilityByRating: Record<FsrsRating, number> = { 1: 1, 2: 2, 3: 4, 4: 7 };
+    const initDifficultyByRating: Record<FsrsRating, number> = { 1: 7.5, 2: 6.2, 3: 5.0, 4: 3.5 };
+    const stability = initStabilityByRating[rating];
+    const difficulty = initDifficultyByRating[rating];
+    const interval = rating === 1 ? 1 : Math.max(1, Math.round(stability));
+    return {
+      problemId,
+      difficulty,
+      stability,
+      retrievability: 1,
+      reps: 1,
+      lapses: rating === 1 ? 1 : 0,
+      state: rating === 1 ? 'LEARNING' : 'REVIEW',
+      lastReviewDate: todayStr,
+      nextReviewDate: addDaysUtc(todayStr, interval),
+      mistakeVaultNote: mistakeVaultNote || undefined,
+      language: 'JAVA',
+    };
+  }
+
+  const elapsed = daysBetweenUtc(prev.lastReviewDate, todayStr);
+  const retrievability = computeFsrsRetrievability(prev.stability, elapsed);
+  const nextDifficulty = clampD(prev.difficulty - 0.65 * (rating - 3));
+
+  let nextStability: number;
+  let nextState: FsrsCardState = 'REVIEW';
+  let lapses = prev.lapses;
+
+  if (rating === 1) {
+    // Lapse: stability shrinks to force rapid reinforcement
+    nextStability = Math.max(1, round2(prev.stability * 0.35));
+    nextState = 'RELEARNING';
+    lapses += 1;
+  } else {
+    const hardPenalty = rating === 2 ? 0.8 : 1.0;
+    const easyBonus = rating === 4 ? 1.35 : 1.0;
+    const growth =
+      1 +
+      Math.exp(1.1) *
+        (11 - nextDifficulty) *
+        Math.pow(Math.max(1, prev.stability), -0.25) *
+        (Math.exp((1 - retrievability) * 0.9) - 0.5) *
+        hardPenalty *
+        easyBonus;
+    nextStability = Math.min(180, Math.max(1, round2(prev.stability * Math.max(1.15, growth))));
+  }
+
+  const intervalDays = rating === 1 ? 1 : Math.max(1, Math.round(nextStability));
+  return {
+    ...prev,
+    difficulty: nextDifficulty,
+    stability: nextStability,
+    retrievability: 1,
+    reps: prev.reps + 1,
+    lapses,
+    state: nextState,
+    lastReviewDate: todayStr,
+    nextReviewDate: addDaysUtc(todayStr, intervalDays),
+    mistakeVaultNote: mistakeVaultNote !== undefined ? mistakeVaultNote : prev.mistakeVaultNote,
+    language: 'JAVA',
+  };
+}
+
 export interface DsaState {
   topics: DsaTopicSeed[];
   problems: DsaProblemSeed[];
   attempts: DsaAttempt[];
   revisions: DsaRevision[];
+  fsrsCards: Record<number, FsrsCard>;
   
   addCustomProblem: (problem: Omit<DsaProblemSeed, 'id'>) => number;
   logAttempt: (problemId: number, data: Omit<DsaAttempt, 'id' | 'problemId' | 'attemptNumber' | 'attemptedAt'>) => void;
   completeRevision: (revisionId: string, timeTakenMin: number, confidence: number, performance?: 'PASS_FIRST_TRY' | 'STRUGGLED' | 'FAILED') => void;
   skipRevision: (revisionId: string) => void;
+  reviewFsrsCard: (problemId: number, rating: FsrsRating, mistakeVaultNote?: string) => void;
+  getFsrsQueue: (referenceDateStr?: string) => FsrsDueItem[];
   
   getTopicStats: () => { topicId: number; name: string; icon: string; color: string; description: string; total: number; solved: number; avgConfidence: number }[];
   getProblemsByTopic: (topicId: number) => (DsaProblemSeed & { attemptCount: number; lastAttemptDate: string | null; confidence: number; nextRevisionDate: string | null })[];
@@ -84,6 +211,7 @@ export const useDsaStore = create<DsaState>()(
       problems: DSA_PROBLEMS,
       attempts: [],
       revisions: [],
+      fsrsCards: {},
 
       addCustomProblem: (problem) => {
         const state = get();
@@ -133,9 +261,31 @@ export const useDsaStore = create<DsaState>()(
             };
           });
 
+          const todayStr = new Date().toISOString().split('T')[0];
+          const fsrsRating: FsrsRating =
+            data.reSolvePerformance === 'FAILED' || data.hintUsage === 'EDITORIAL_LOOKUP'
+              ? 1
+              : data.reSolvePerformance === 'STRUGGLED' || !data.solvedIndependently
+              ? 2
+              : data.confidence >= 5
+              ? 4
+              : 3;
+          const prevCard = state.fsrsCards?.[problemId] || null;
+          const nextCard = scheduleFsrsCard(
+            prevCard,
+            problemId,
+            fsrsRating,
+            todayStr,
+            data.mistake && data.mistake !== 'None' ? data.mistake : undefined
+          );
+
           return {
             attempts: [...state.attempts, newAttempt],
             revisions: [...state.revisions, ...newRevisions],
+            fsrsCards: {
+              ...(state.fsrsCards || {}),
+              [problemId]: nextCard,
+            },
           };
         });
       },
@@ -184,6 +334,47 @@ export const useDsaStore = create<DsaState>()(
             rev.id === revisionId ? { ...rev, status: 'SKIPPED' as const } : rev
           )
         }));
+      },
+
+      reviewFsrsCard: (problemId, rating, mistakeVaultNote) => {
+        set((state) => {
+          const todayStr = new Date().toISOString().split('T')[0];
+          const prev = state.fsrsCards?.[problemId] || null;
+          const updated = scheduleFsrsCard(prev, problemId, rating, todayStr, mistakeVaultNote);
+          return {
+            fsrsCards: {
+              ...(state.fsrsCards || {}),
+              [problemId]: updated,
+            },
+          };
+        });
+      },
+
+      getFsrsQueue: (referenceDateStr) => {
+        const state = get();
+        const todayStr = referenceDateStr || new Date().toISOString().split('T')[0];
+        const cards = Object.values(state.fsrsCards || {});
+        return cards
+          .map((card) => {
+            const problem = state.problems.find((p) => p.id === card.problemId);
+            const topic = state.topics.find((t) => t.id === problem?.topicId);
+            const elapsed = daysBetweenUtc(card.lastReviewDate, todayStr);
+            const currentR = computeFsrsRetrievability(card.stability, elapsed);
+            return {
+              ...card,
+              retrievability: currentR,
+              problemName: problem?.name || `Problem #${card.problemId}`,
+              topicName: topic?.name || 'Java DSA',
+              pattern: problem?.pattern || 'General Pattern',
+              problemDifficulty: problem?.difficulty || 'MEDIUM',
+              currentRetrievabilityPct: Math.round(currentR * 100),
+              isDue: card.nextReviewDate <= todayStr,
+            };
+          })
+          .sort((a, b) => {
+            if (a.isDue !== b.isDue) return a.isDue ? -1 : 1;
+            return a.currentRetrievabilityPct - b.currentRetrievabilityPct;
+          });
       },
 
       getTopicStats: () => {
@@ -384,18 +575,20 @@ export const useDsaStore = create<DsaState>()(
     }),
     {
       name: 'career-os-dsa',
-      version: 3,
+      version: 4,
       migrate: (persistedState: any) => {
         return {
           ...persistedState,
           topics: DSA_TOPICS,
           problems: DSA_PROBLEMS,
+          fsrsCards: persistedState?.fsrsCards || {},
         };
       },
       onRehydrateStorage: () => (state) => {
         if (state) {
           state.problems = DSA_PROBLEMS;
           state.topics = DSA_TOPICS;
+          if (!state.fsrsCards) state.fsrsCards = {};
         }
       }
     }

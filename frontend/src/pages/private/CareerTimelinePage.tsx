@@ -14,11 +14,13 @@ import {
   type TopicStatus
 } from '../../data/masterRoadmapData';
 import { useDailyPlannerStore } from '../../stores/dailyPlannerStore';
+import { useCareerStore } from '../../stores/careerStore';
 import { soundService } from '../../services/soundService';
 
 export const CareerTimelinePage: React.FC = () => {
   const navigate = useNavigate();
   const dailyPlannerStore = useDailyPlannerStore();
+  const { roadmap: switchSprints, profile } = useCareerStore();
 
   const [selectedPhaseId, setSelectedPhaseId] = useState<RoadmapPhaseId>(1);
   const [selectedTrack, setSelectedTrack] = useState<RoadmapTrack | 'ALL'>('ALL');
@@ -78,14 +80,19 @@ export const CareerTimelinePage: React.FC = () => {
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-gray-400 mt-1">
-              Deterministic beginner-to-advanced curriculum connecting DSA, Java Backend, and System Design (Oct 2026 – June 2027).
+              4-Sprint Switch Engine (Mid-Dec 2026 – May 2027) • Java 25 LTS, Spring Boot 4.2, PostgreSQL pgvector, Spring AI 2.1, Docker &amp; Linux.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {profile.gatePrepPaused && (
+              <div className="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 font-mono text-[11px] font-bold">
+                GATE CS/DA: Paused until May 2027
+              </div>
+            )}
             <div className="px-3.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 font-mono text-xs font-bold flex items-center gap-1.5">
               <Target size={14} />
-              <span>Target: ₹25–45 LPA CTC by June 2027</span>
+              <span>Target: ₹25–45 LPA CTC by May 2027</span>
             </div>
           </div>
         </div>
@@ -95,7 +102,7 @@ export const CareerTimelinePage: React.FC = () => {
           <div className="flex items-center gap-2">
             <Clock size={14} className="text-amber-400 shrink-0" />
             <span>
-              <strong className="text-gray-200">Workplace Shift:</strong> 11:00 AM – 8:00 PM (TCS React Native Training). Self-study roadmap executes in morning (DSA) and evening (Backend & System Design).
+              <strong className="text-gray-200">Strict Wall:</strong> TCS Office (12:30–18:00) = 100% office work &amp; React/RN. Switch Engine (~16h/wk) runs 08:15–10:15, 20:30–21:15 &amp; Sat 08:30–11:30.
             </span>
           </div>
           <span className="text-blue-300 font-mono font-semibold shrink-0">
@@ -103,6 +110,26 @@ export const CareerTimelinePage: React.FC = () => {
           </span>
         </div>
       </header>
+
+      {/* 4-Sprint Switch Summary Strip */}
+      <section aria-label="4-Sprint Switch Plan" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {switchSprints.map((sprint) => (
+          <div
+            key={sprint.id}
+            className={`p-4 rounded-2xl border space-y-1.5 ${
+              sprint.isCurrent
+                ? 'bg-blue-950/30 border-blue-500/40'
+                : 'bg-[#0d1017] border-white/10'
+            }`}
+          >
+            <div className="text-[10px] font-mono font-bold uppercase text-blue-400">
+              {sprint.timeRange}
+            </div>
+            <div className="text-xs font-black text-white leading-snug">{sprint.title}</div>
+            <p className="text-[11px] text-gray-400 leading-snug">{sprint.deliverable}</p>
+          </div>
+        ))}
+      </section>
 
       {/* 2. Horizontal 5-Phase Selector */}
       <section aria-label="Roadmap Phases Navigation">

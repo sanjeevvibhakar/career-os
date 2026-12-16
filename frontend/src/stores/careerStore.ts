@@ -317,7 +317,20 @@ export const useCareerStore = create<CareerState>()(
     }),
     {
       name: 'career-os-career-storage',
-      version: 1,
+      version: 2,
+      migrate: (persistedState: any, version: number) => {
+        if (!persistedState || version < 2) {
+          return {
+            ...persistedState,
+            profile: INITIAL_CAREER_PROFILE,
+            skills: INITIAL_CAREER_SKILLS,
+            roadmap: INITIAL_ROADMAP_PHASES,
+            project: INITIAL_FLAGSHIP_PROJECT,
+            jobs: INITIAL_JOB_OPPORTUNITIES,
+          };
+        }
+        return persistedState;
+      },
     }
   )
 );
