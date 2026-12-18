@@ -1,97 +1,87 @@
+import bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
-import { DSA_TOPICS, DSA_PROBLEMS } from './data/dsaProblems.js';
+import type { EnvConfig } from './config/env.js';
 
-const connectionString = process.env.DATABASE_URL || process.env.SPRING_DATASOURCE_URL;
+/**
+ * Creates a PostgreSQL connection pool when a connection string is configured,
+ * or returns `null` to run in DB-less mode.
+ */
+export function createDbPool(connectionString?: string): Pool | null {
+  const normalized = connectionString?.trim();
+  if (!normalized) {
+    return null;
+  }
 
-export const pool = connectionString
-  ? new Pool({
-      connectionString,
-      ssl: connectionString.includes('localhost') ? false : { rejectUnauthorized: false },
-    })
-  : null;
+  const useSsl =
+    !normalized.includes('localhost') &&
+    !normalized.includes('127.0.0.1') &&
+    !normalized.includes('sslmode=disable');
 
-// Initialize schema on boot
-export async function initDb() {
+  return new Pool({
+    connectionString: normalized,
+    ssl: useSsl ? { rejectUnauthorized: false } : false,
+  });
+}
+
+/**
+ * Initializes PostgreSQL tables, applies idempotent column migrations, and seeds
+ * the owner account when the `users` table is empty.
+ */
+export async function initDb(pool: Pool | null, env: EnvConfig): Promise<void> {
   if (!pool) {
-    console.log('⚡ No PostgreSQL DATABASE_URL found. Running in resilient in-memory mode.');
+    if (env.nodeEnv !== 'test') {
+      console.log('⚡ No PostgreSQL DATABASE_URL found. Running in resilient in-memory mode.');
+    }
     return;
   }
 
+  const client = await pool.connect();
   try {
-    const client = await pool.connect();
-    console.log('✓ Connected to PostgreSQL Database.');
-
-    // Create tables
     await client.query(`
       CREATE TABLE IF NOT EXISTS users (
         id SERIAL PRIMARY KEY,
         email VARCHAR(255) UNIQUE NOT NULL,
         password_hash VARCHAR(255) NOT NULL,
         name VARCHAR(255) NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        role VARCHAR(32) NOT NULL DEFAULT 'OWNER',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
 
-      CREATE TABLE IF NOT EXISTS dsa_attempts (
-        id VARCHAR(64) PRIMARY KEY,
-        problem_id INTEGER NOT NULL,
-        attempt_number INTEGER NOT NULL,
-        time_taken_min INTEGER,
-        solved_independently BOOLEAN DEFAULT true,
-        approach TEXT,
-        mistake TEXT,
-        complexity_time VARCHAR(50),
-        complexity_space VARCHAR(50),
-        lesson TEXT,
-        confidence INTEGER,
-        attempted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      );
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(32) NOT NULL DEFAULT 'OWNER';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
 
-      CREATE TABLE IF NOT EXISTS dsa_revisions (
-        id VARCHAR(64) PRIMARY KEY,
-        attempt_id VARCHAR(64) REFERENCES dsa_attempts(id) ON DELETE CASCADE,
-        problem_id INTEGER NOT NULL,
-        revision_number INTEGER NOT NULL,
-        scheduled_date VARCHAR(20) NOT NULL,
-        completed_date VARCHAR(20),
-        time_taken_min INTEGER,
-        confidence INTEGER,
-        status VARCHAR(20) DEFAULT 'PENDING'
-      );
-
-      CREATE TABLE IF NOT EXISTS journal_entries (
-        id VARCHAR(64) PRIMARY KEY,
-        date VARCHAR(20) NOT NULL,
-        what_built TEXT,
-        what_learned TEXT,
-        what_confused TEXT,
-        bug_encountered TEXT,
-        revisit_topic TEXT,
-        mood VARCHAR(20),
-        energy_level INTEGER,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      );
-
-      CREATE TABLE IF NOT EXISTS streaks (
-        type VARCHAR(50) PRIMARY KEY,
-        current_count INTEGER DEFAULT 0,
-        best_count INTEGER DEFAULT 0,
-        last_activity_date VARCHAR(20)
+      CREATE TABLE IF NOT EXISTS sync_modules (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        module_key VARCHAR(40) NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        payload JSONB NOT NULL,
+        payload_hash VARCHAR(64) NOT NULL,
+        device_label VARCHAR(64),
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, module_key)
       );
     `);
 
-    // Initialize default streaks
-    const streakTypes = ['dsa', 'gym', 'journal', 'communication', 'learning'];
-    for (const type of streakTypes) {
-      await client.query(`
-        INSERT INTO streaks (type, current_count, best_count)
-        VALUES ($1, 0, 0)
-        ON CONFLICT (type) DO NOTHING
-      `, [type]);
+    if (env.ownerEmail && env.ownerPassword) {
+      const countRes = await client.query<{ count: string }>('SELECT COUNT(*) AS count FROM users');
+      const userCount = Number(countRes.rows[0]?.count ?? 0);
+
+      if (userCount === 0) {
+        const passwordHash = await bcrypt.hash(env.ownerPassword, 12);
+        await client.query(
+          `INSERT INTO users (email, password_hash, name, role)
+           VALUES ($1, $2, $3, 'OWNER')
+           ON CONFLICT (email) DO NOTHING`,
+          [env.ownerEmail.toLowerCase(), passwordHash, env.ownerName]
+        );
+      }
     }
 
+    if (env.nodeEnv !== 'test') {
+      console.log('✓ PostgreSQL tables initialized and ready.');
+    }
+  } finally {
     client.release();
-    console.log('✓ PostgreSQL tables initialized and ready.');
-  } catch (err) {
-    console.error('⚠️ Database initialization warning (will run in resilient fallback):', err);
   }
 }
