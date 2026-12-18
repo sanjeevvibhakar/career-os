@@ -1,7 +1,48 @@
 import axios from 'axios';
 
-// Defaults to Vite proxy or environment variable
-export const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://career-os-backend.onrender.com';
+// Use nullish coalescing so empty string ("") works for Nginx /api proxying in Docker
+export const API_BASE_URL = import.meta.env.VITE_API_URL ?? 'https://career-os-backend.onrender.com';
+
+export interface AuthUser {
+  id: number;
+  email: string;
+  name: string;
+  role: string;
+}
+
+export interface AuthPayload {
+  token: string;
+  user: AuthUser;
+}
+
+export interface ApiDataResponse<T> {
+  success: boolean;
+  data: T;
+  message?: string;
+}
+
+export interface ApiMessageResponse {
+  success: boolean;
+  message: string;
+}
+
+interface ApiAuthHandlers {
+  getToken: () => string | null;
+  onUnauthorized: () => void;
+}
+
+let authHandlers: ApiAuthHandlers = {
+  getToken: () => null,
+  onUnauthorized: () => {},
+};
+
+/**
+ * Registers token lookup and 401 handler callbacks for apiClient interceptors
+ * without introducing a circular module dependency with authStore.
+ */
+export function configureApiAuth(handlers: ApiAuthHandlers): void {
+  authHandlers = handlers;
+}
 
 export const apiClient = axios.create({
   baseURL: `${API_BASE_URL}/api`,
@@ -11,10 +52,10 @@ export const apiClient = axios.create({
   },
 });
 
-// Attach JWT token automatically
+// Attach JWT token automatically from registered auth state provider
 apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('career_os_jwt');
-  if (token) {
+  const token = authHandlers.getToken();
+  if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
@@ -24,30 +65,24 @@ apiClient.interceptors.request.use((config) => {
 apiClient.interceptors.response.use(
   (response) => response.data,
   (error) => {
+    const status = error?.response?.status;
+    const requestUrl: string = typeof error?.config?.url === 'string' ? error.config.url : '';
+
+    if (status === 401 && !requestUrl.includes('/auth/login')) {
+      authHandlers.onUnauthorized();
+    }
+
     console.warn('Backend API request error:', error?.response?.data || error.message);
     return Promise.reject(error);
   }
 );
 
 export const authApi = {
-  login: (data: { email: string; password: string }) => apiClient.post('/auth/login', data),
-  register: (data: { name: string; email: string; password: string }) => apiClient.post('/auth/register', data),
-  getMe: () => apiClient.get('/auth/me'),
-};
-
-export const dsaApi = {
-  getTopics: () => apiClient.get('/dsa/topics'),
-  getProblems: (topicId: number) => apiClient.get(`/dsa/topics/${topicId}/problems`),
-  logAttempt: (problemId: number, data: any) => apiClient.post(`/dsa/problems/${problemId}/attempts`, data),
-  getDueRevisions: () => apiClient.get('/dsa/revisions/due'),
-  completeRevision: (revisionId: string | number, data: any) => apiClient.put(`/dsa/revisions/${revisionId}`, data),
-  getStats: () => apiClient.get('/dsa/stats'),
-};
-
-export const habitsApi = {
-  saveJournal: (data: any) => apiClient.post('/daily/journal', data),
-  getJournal: (date: string) => apiClient.get(`/daily/journal?date=${date}`),
-  saveGym: (data: any) => apiClient.post('/daily/gym', data),
-  saveCommunication: (data: any) => apiClient.post('/daily/communication', data),
-  getDashboard: () => apiClient.get('/dashboard/today'),
+  login: (data: { email: string; password: string }) =>
+    apiClient.post<never, ApiDataResponse<AuthPayload>>('/auth/login', data),
+  register: (data: { name: string; email: string; password: string }) =>
+    apiClient.post<never, ApiDataResponse<AuthPayload>>('/auth/register', data),
+  getMe: () => apiClient.get<never, ApiDataResponse<AuthUser>>('/auth/me'),
+  changePassword: (data: { currentPassword: string; newPassword: string }) =>
+    apiClient.put<never, ApiMessageResponse>('/auth/password', data),
 };
