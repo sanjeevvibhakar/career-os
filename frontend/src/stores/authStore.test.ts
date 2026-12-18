@@ -10,6 +10,13 @@ const TEST_USER = {
   role: 'OWNER',
 };
 
+const SECOND_USER = {
+  id: 2,
+  email: 'other@example.com',
+  name: 'Other User',
+  role: 'USER',
+};
+
 function resetAuthStore() {
   useAuthStore.setState({
     isAuthenticated: false,
@@ -38,31 +45,38 @@ describe('authStore & apiClient auth integration', () => {
   });
 
   it('unlockWithDevicePin returns false when no token or no devicePinHash is configured', async () => {
-    // Neither token nor PIN hash configured
     expect(await useAuthStore.getState().unlockWithDevicePin('2580')).toBe(false);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
 
-    // Token configured, but no device PIN configured
     useAuthStore.setState({ token: 'valid-jwt-token', devicePinHash: null, devicePinSalt: null });
     expect(await useAuthStore.getState().unlockWithDevicePin('2580')).toBe(false);
 
-    // Device PIN configured, but no token
     await useAuthStore.getState().setDevicePin('2580');
     useAuthStore.setState({ token: null, isAuthenticated: false });
     expect(await useAuthStore.getState().unlockWithDevicePin('2580')).toBe(false);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 
-  it('setDevicePin validates 4-6 digit PIN and hashes with random salt via SHA-256 without storing plaintext', async () => {
+  it('setDevicePin validates 4-6 digit PIN and hashes with random salt via PBKDF2 without storing plaintext', async () => {
     await expect(useAuthStore.getState().setDevicePin('123')).rejects.toThrow();
     await expect(useAuthStore.getState().setDevicePin('1234567')).rejects.toThrow();
     await expect(useAuthStore.getState().setDevicePin('abcd')).rejects.toThrow();
     await expect(useAuthStore.getState().setDevicePin('')).rejects.toThrow();
 
-    const digestSpy = vi.spyOn(crypto.subtle, 'digest');
+    const importKeySpy = vi.spyOn(crypto.subtle, 'importKey');
+    const deriveBitsSpy = vi.spyOn(crypto.subtle, 'deriveBits');
 
     await useAuthStore.getState().setDevicePin('73915');
-    expect(digestSpy).toHaveBeenCalledWith('SHA-256', expect.anything());
+    expect(importKeySpy).toHaveBeenCalledWith('raw', expect.anything(), 'PBKDF2', false, ['deriveBits']);
+    expect(deriveBitsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'PBKDF2',
+        iterations: 100_000,
+        hash: 'SHA-256',
+      }),
+      expect.anything(),
+      256
+    );
 
     const firstState = useAuthStore.getState();
     expect(firstState.devicePinHash).toBeTruthy();
@@ -72,7 +86,6 @@ describe('authStore & apiClient auth integration', () => {
     const persistedRaw = localStorage.getItem('career-os-auth') ?? '';
     expect(persistedRaw).not.toContain('73915');
 
-    // Setting the same PIN again produces a new random salt and different hash
     await useAuthStore.getState().setDevicePin('73915');
     const secondState = useAuthStore.getState();
     expect(secondState.devicePinSalt).not.toBe(firstState.devicePinSalt);
@@ -105,6 +118,66 @@ describe('authStore & apiClient auth integration', () => {
     expect(useAuthStore.getState().pinAttempts).toBe(0);
   });
 
+  it('unlockWithDevicePin aborts and stays unauthenticated if logout or handleUnauthorized runs while hashing is pending', async () => {
+    useAuthStore.setState({
+      isAuthenticated: true,
+      token: 'jwt-pending-logout',
+      user: TEST_USER,
+      userName: TEST_USER.name,
+    });
+    await useAuthStore.getState().setDevicePin('4826');
+    const storedHash = useAuthStore.getState().devicePinHash!;
+    useAuthStore.getState().lockSession();
+
+    let resolveDeriveBits!: (bits: ArrayBuffer) => void;
+    const pendingDerive = new Promise<ArrayBuffer>((resolve) => {
+      resolveDeriveBits = resolve;
+    });
+    vi.spyOn(crypto.subtle, 'deriveBits').mockReturnValueOnce(pendingDerive);
+
+    // Case 1: logout() executes while PBKDF2 derivation is still in-flight
+    const unlockDuringLogout = useAuthStore.getState().unlockWithDevicePin('4826');
+    useAuthStore.getState().logout();
+
+    const matchingBytes = new Uint8Array(
+      storedHash.match(/.{2}/g)!.map((hex) => parseInt(hex, 16))
+    );
+    resolveDeriveBits(matchingBytes.buffer);
+
+    expect(await unlockDuringLogout).toBe(false);
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().token).toBeNull();
+
+    // Case 2: handleUnauthorized() executes while PBKDF2 derivation is in-flight
+    useAuthStore.setState({
+      isAuthenticated: false,
+      token: 'jwt-pending-401',
+      user: TEST_USER,
+      userName: TEST_USER.name,
+    });
+    await useAuthStore.getState().setDevicePin('4826');
+    const storedHash2 = useAuthStore.getState().devicePinHash!;
+    useAuthStore.getState().lockSession();
+
+    let resolveDeriveBits2!: (bits: ArrayBuffer) => void;
+    const pendingDerive2 = new Promise<ArrayBuffer>((resolve) => {
+      resolveDeriveBits2 = resolve;
+    });
+    vi.spyOn(crypto.subtle, 'deriveBits').mockReturnValueOnce(pendingDerive2);
+
+    const unlockDuring401 = useAuthStore.getState().unlockWithDevicePin('4826');
+    useAuthStore.getState().handleUnauthorized();
+
+    const matchingBytes2 = new Uint8Array(
+      storedHash2.match(/.{2}/g)!.map((hex) => parseInt(hex, 16))
+    );
+    resolveDeriveBits2(matchingBytes2.buffer);
+
+    expect(await unlockDuring401).toBe(false);
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().token).toBeNull();
+  });
+
   it('triggers a 60-second cooldown after 5 consecutive failed unlockWithDevicePin attempts', async () => {
     vi.useFakeTimers();
     const startTime = new Date('2026-06-01T12:00:00.000Z').getTime();
@@ -128,15 +201,12 @@ describe('authStore & apiClient auth integration', () => {
     expect(lockedOutState.pinAttempts).toBe(MAX_PIN_ATTEMPTS);
     expect(lockedOutState.pinLockedUntil).toBe(startTime + PIN_LOCKOUT_MS);
 
-    // Even the correct PIN is rejected during cooldown
     expect(await useAuthStore.getState().unlockWithDevicePin('918273')).toBe(false);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
 
-    // Still blocked 59 seconds later
     vi.setSystemTime(startTime + PIN_LOCKOUT_MS - 1000);
     expect(await useAuthStore.getState().unlockWithDevicePin('918273')).toBe(false);
 
-    // Allowed once 60-second cooldown expires
     vi.setSystemTime(startTime + PIN_LOCKOUT_MS + 1);
     expect(await useAuthStore.getState().unlockWithDevicePin('918273')).toBe(true);
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
@@ -170,16 +240,25 @@ describe('authStore & apiClient auth integration', () => {
     expect(localStorage.getItem('career_os_jwt')).toBeNull();
   });
 
-  it('loginWithPassword calls authApi.login, stores token and user, syncs userName, and removes legacy career_os_jwt', async () => {
+  it('loginWithPassword stores token and user, syncs userName, removes career_os_jwt, and clears PIN if a different user logs in', async () => {
     localStorage.setItem('career_os_jwt', 'stale-legacy-jwt');
 
-    const loginSpy = vi.spyOn(authApi, 'login').mockResolvedValueOnce({
-      success: true,
-      data: {
-        token: 'fresh-jwt-token',
-        user: TEST_USER,
-      },
-    });
+    const loginSpy = vi
+      .spyOn(authApi, 'login')
+      .mockResolvedValueOnce({
+        success: true,
+        data: {
+          token: 'fresh-jwt-token',
+          user: TEST_USER,
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: {
+          token: 'second-user-jwt',
+          user: SECOND_USER,
+        },
+      });
 
     await useAuthStore.getState().loginWithPassword('sanjeev@example.com', 'StrongPass123!');
 
@@ -194,6 +273,43 @@ describe('authStore & apiClient auth integration', () => {
     expect(state.user).toEqual(TEST_USER);
     expect(state.userName).toBe('Sanjeev Vibhakar');
     expect(localStorage.getItem('career_os_jwt')).toBeNull();
+
+    // Set a device PIN for user 1, then log in as user 2
+    await useAuthStore.getState().setDevicePin('4321');
+    expect(useAuthStore.getState().devicePinHash).toBeTruthy();
+
+    await useAuthStore.getState().loginWithPassword('other@example.com', 'OtherPass123!');
+    const nextState = useAuthStore.getState();
+    expect(nextState.user).toEqual(SECOND_USER);
+    expect(nextState.userName).toBe('Other User');
+    expect(nextState.devicePinHash).toBeNull();
+    expect(nextState.devicePinSalt).toBeNull();
+    expect(nextState.pinAttempts).toBe(0);
+    expect(nextState.pinLockedUntil).toBeNull();
+  });
+
+  it('loginWithPassword leaves state unauthenticated on HTTP error or malformed 200 payload', async () => {
+    vi.spyOn(authApi, 'login').mockRejectedValueOnce(new Error('401 Unauthorized'));
+    await expect(
+      useAuthStore.getState().loginWithPassword('sanjeev@example.com', 'WrongPass')
+    ).rejects.toThrow('401 Unauthorized');
+
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().token).toBeNull();
+    expect(useAuthStore.getState().user).toBeNull();
+
+    vi.spyOn(authApi, 'login').mockResolvedValueOnce({
+      success: false,
+      message: 'Malformed login payload',
+      data: { token: '', user: TEST_USER },
+    });
+    await expect(
+      useAuthStore.getState().loginWithPassword('sanjeev@example.com', 'StrongPass123!')
+    ).rejects.toThrow('Malformed login payload');
+
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().token).toBeNull();
+    expect(useAuthStore.getState().user).toBeNull();
   });
 
   it('handleUnauthorized clears token and sets isAuthenticated false without wiping other localStorage keys', () => {
@@ -216,26 +332,18 @@ describe('authStore & apiClient auth integration', () => {
     expect(localStorage.getItem('career-os-budget')).toBe('{"monthly":50000}');
   });
 
-  it('apiClient attaches Authorization Bearer token and triggers handleUnauthorized on non-login 401 responses only', async () => {
+  it('apiClient preserves AxiosResponse contract, attaches Bearer token, and excludes /auth/login, /auth/register, and /auth/password from 401 logout', async () => {
     let capturedAuthHeader: unknown;
     const mockAdapter: AxiosAdapter = async (config: InternalAxiosRequestConfig) => {
       capturedAuthHeader = config.headers?.Authorization;
-      if (config.url?.includes('/auth/login')) {
-        const err = Object.assign(new Error('Invalid credentials'), {
-          config,
-          isAxiosError: true,
-          response: {
-            status: 401,
-            statusText: 'Unauthorized',
-            headers: {},
-            config,
-            data: { success: false, message: 'Invalid email or password' },
-          },
-        });
-        throw err;
-      }
-      if (config.url?.includes('/protected-401')) {
-        const err = Object.assign(new Error('Token expired'), {
+      const url = config.url ?? '';
+      if (
+        url.includes('auth/login') ||
+        url.includes('auth/register') ||
+        url.includes('auth/password') ||
+        url.includes('/protected-401')
+      ) {
+        const err = Object.assign(new Error('Unauthorized'), {
           config,
           isAxiosError: true,
           response: {
@@ -268,17 +376,24 @@ describe('authStore & apiClient auth integration', () => {
 
     const okRes = await apiClient.get('/health');
     expect(capturedAuthHeader).toBe('Bearer bearer-test-token');
-    expect(okRes).toEqual({ success: true, data: { ok: true } });
+    expect(okRes.status).toBe(200);
+    expect(okRes.data).toEqual({ success: true, data: { ok: true } });
 
     const unauthorizedSpy = vi.spyOn(useAuthStore.getState(), 'handleUnauthorized');
 
-    // 401 on /auth/login must NOT invoke handleUnauthorized
+    // 401 on /auth/login, auth/login, /auth/register, and /auth/password must NOT invoke handleUnauthorized
     await expect(authApi.login({ email: 'a@b.com', password: 'wrong' })).rejects.toThrow();
+    await expect(apiClient.post('auth/login', { email: 'a@b.com', password: 'wrong' })).rejects.toThrow();
+    await expect(authApi.register({ name: 'A', email: 'a@b.com', password: 'Password123!' })).rejects.toThrow();
+    await expect(
+      authApi.changePassword({ currentPassword: 'wrong', newPassword: 'NewStrongPassword123!' })
+    ).rejects.toThrow();
+
     expect(unauthorizedSpy).not.toHaveBeenCalled();
     expect(useAuthStore.getState().token).toBe('bearer-test-token');
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
 
-    // 401 on non-login endpoint MUST invoke handleUnauthorized
+    // 401 on protected endpoint MUST invoke handleUnauthorized
     await expect(apiClient.get('/protected-401')).rejects.toThrow();
     expect(unauthorizedSpy).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().token).toBeNull();
@@ -329,7 +444,7 @@ describe('authStore & apiClient auth integration', () => {
     expect(migratedV2WithPin1234.token).toBeNull();
   });
 
-  it('authApi.changePassword sends PUT /auth/password with Authorization header', async () => {
+  it('authApi.changePassword sends PUT /auth/password with Authorization header and unwraps response data', async () => {
     let capturedMethod: string | undefined;
     let capturedUrl: string | undefined;
     let capturedBody: string | undefined;

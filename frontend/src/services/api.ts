@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { AxiosResponse } from 'axios';
 
 // Use nullish coalescing so empty string ("") works for Nginx /api proxying in Docker
 export const API_BASE_URL = import.meta.env.VITE_API_URL ?? 'https://career-os-backend.onrender.com';
@@ -31,6 +32,8 @@ interface ApiAuthHandlers {
   onUnauthorized: () => void;
 }
 
+const EXCLUDED_401_PATHS = ['/auth/login', '/auth/register', '/auth/password'];
+
 let authHandlers: ApiAuthHandlers = {
   getToken: () => null,
   onUnauthorized: () => {},
@@ -42,6 +45,22 @@ let authHandlers: ApiAuthHandlers = {
  */
 export function configureApiAuth(handlers: ApiAuthHandlers): void {
   authHandlers = handlers;
+}
+
+function isExcluded401Url(rawUrl: unknown): boolean {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) {
+    return false;
+  }
+  const pathWithoutQuery = rawUrl.split('?')[0].split('#')[0];
+  const normalized = pathWithoutQuery.startsWith('/') ? pathWithoutQuery : `/${pathWithoutQuery}`;
+  return EXCLUDED_401_PATHS.some(
+    (excluded) => normalized === excluded || normalized.endsWith(excluded)
+  );
+}
+
+async function requestData<T>(request: Promise<AxiosResponse<T>>): Promise<T> {
+  const response = await request;
+  return response.data;
 }
 
 export const apiClient = axios.create({
@@ -61,28 +80,26 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
-// Response handler
+// Preserve AxiosResponse contract; trigger unauthorized handler on protected-route 401s
 apiClient.interceptors.response.use(
-  (response) => response.data,
+  (response) => response,
   (error) => {
     const status = error?.response?.status;
-    const requestUrl: string = typeof error?.config?.url === 'string' ? error.config.url : '';
-
-    if (status === 401 && !requestUrl.includes('/auth/login')) {
+    if (status === 401 && !isExcluded401Url(error?.config?.url)) {
       authHandlers.onUnauthorized();
     }
 
-    console.warn('Backend API request error:', error?.response?.data || error.message);
+    console.warn('Backend API request error:', error?.response?.data || error?.message);
     return Promise.reject(error);
   }
 );
 
 export const authApi = {
   login: (data: { email: string; password: string }) =>
-    apiClient.post<never, ApiDataResponse<AuthPayload>>('/auth/login', data),
+    requestData(apiClient.post<ApiDataResponse<AuthPayload>>('/auth/login', data)),
   register: (data: { name: string; email: string; password: string }) =>
-    apiClient.post<never, ApiDataResponse<AuthPayload>>('/auth/register', data),
-  getMe: () => apiClient.get<never, ApiDataResponse<AuthUser>>('/auth/me'),
+    requestData(apiClient.post<ApiDataResponse<AuthPayload>>('/auth/register', data)),
+  getMe: () => requestData(apiClient.get<ApiDataResponse<AuthUser>>('/auth/me')),
   changePassword: (data: { currentPassword: string; newPassword: string }) =>
-    apiClient.put<never, ApiMessageResponse>('/auth/password', data),
+    requestData(apiClient.put<ApiMessageResponse>('/auth/password', data)),
 };
