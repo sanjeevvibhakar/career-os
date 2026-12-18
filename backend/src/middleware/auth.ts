@@ -12,36 +12,48 @@ export interface AuthenticatedRequest extends Request {
 }
 
 /**
- * Creates Express middleware that verifies a Bearer JWT and attaches `req.user`.
+ * Creates Express middleware that verifies an HS256 Bearer JWT and attaches `req.user`.
  */
 export function createRequireAuth(jwtSecret: string) {
-  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) {
-      return res.status(401).json({ success: false, message: 'Authentication required' });
-    }
+  if (!jwtSecret || !jwtSecret.trim()) {
+    throw new Error('jwtSecret must be a non-empty string');
+  }
 
-    const token = header.slice('Bearer '.length).trim();
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    const header = req.headers.authorization;
+    const match = header?.match(/^Bearer\s+(.+)$/i);
+    const token = match?.[1]?.trim();
+
     if (!token) {
-      return res.status(401).json({ success: false, message: 'Authentication required' });
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
     }
 
     try {
-      const payload = jwt.verify(token, jwtSecret);
+      const payload = jwt.verify(token, jwtSecret, { algorithms: ['HS256'] });
       if (
         !payload ||
         typeof payload !== 'object' ||
         typeof payload.userId !== 'number' ||
-        !Number.isFinite(payload.userId) ||
-        typeof payload.email !== 'string'
+        !Number.isInteger(payload.userId) ||
+        payload.userId <= 0 ||
+        typeof payload.email !== 'string' ||
+        payload.email.trim().length === 0 ||
+        typeof payload.role !== 'string' ||
+        payload.role.trim().length === 0
       ) {
-        return res.status(401).json({ success: false, message: 'Invalid token payload' });
+        res.status(401).json({ success: false, message: 'Invalid token payload' });
+        return;
       }
-      const role = typeof payload.role === 'string' && payload.role.length > 0 ? payload.role : 'OWNER';
-      req.user = { userId: payload.userId, email: payload.email, role };
-      return next();
+
+      req.user = {
+        userId: payload.userId,
+        email: payload.email,
+        role: payload.role,
+      };
+      next();
     } catch {
-      return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+      res.status(401).json({ success: false, message: 'Invalid or expired token' });
     }
   };
 }
