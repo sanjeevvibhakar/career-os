@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { LoginPage } from './LoginPage';
-import { useAuthStore } from '../../stores/authStore';
+import { useAuthStore, PIN_LOCKOUT_MS, MAX_PIN_ATTEMPTS } from '../../stores/authStore';
 
 const INITIAL_ACTIONS = {
   loginWithPassword: useAuthStore.getState().loginWithPassword,
@@ -39,6 +39,7 @@ describe('LoginPage', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     useAuthStore.setState({
       loginWithPassword: INITIAL_ACTIONS.loginWithPassword,
@@ -196,5 +197,86 @@ describe('LoginPage', () => {
       expect(unlockMock).toHaveBeenCalledWith('2580');
     });
     expect(await screen.findByText('Dashboard Route')).toBeInTheDocument();
+  });
+
+  it('validates Quick PIN format (< 4 digits), switches to password from lockout, and auto-recovers after 60s cooldown', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-18T06:00:00Z'));
+
+    let attempts = 0;
+    const unlockMock = vi.fn().mockImplementation(async (pin: string) => {
+      if (pin === '2580' && attempts < MAX_PIN_ATTEMPTS) {
+        return true;
+      }
+      if (pin === '2580') {
+        const lockedUntil = useAuthStore.getState().pinLockedUntil;
+        if (lockedUntil !== null && Date.now() < lockedUntil) {
+          return false;
+        }
+        return true;
+      }
+      attempts += 1;
+      useAuthStore.setState({
+        pinAttempts: attempts,
+        pinLockedUntil: attempts >= MAX_PIN_ATTEMPTS ? Date.now() + PIN_LOCKOUT_MS : null,
+      });
+      return false;
+    });
+
+    useAuthStore.setState({
+      token: 'jwt-locked',
+      devicePinHash: 'hash-123',
+      devicePinSalt: 'salt-123',
+      isAuthenticated: false,
+      unlockWithDevicePin: unlockMock,
+    });
+
+    renderLoginPage();
+
+    fireEvent.click(screen.getByRole('tab', { name: /quick pin/i }));
+
+    // Reject < 4 digit PIN before calling unlockWithDevicePin
+    fireEvent.change(screen.getByLabelText(/quick pin/i), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: /unlock os/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/4 to 6 digit/i);
+    expect(unlockMock).not.toHaveBeenCalled();
+
+    // 5 failed attempts trigger 60s lockout
+    for (let i = 0; i < MAX_PIN_ATTEMPTS; i += 1) {
+      fireEvent.change(screen.getByLabelText(/quick pin/i), { target: { value: '9999' } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /unlock os/i }));
+        await Promise.resolve();
+      });
+    }
+
+    expect(screen.getByLabelText(/quick pin/i)).toBeDisabled();
+    expect(screen.getByRole('button', { name: /unlock os/i })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/60s/i);
+
+    // Clicking "Use Email & Password instead" switches to password tab
+    fireEvent.click(screen.getByRole('button', { name: /use email & password instead/i }));
+    expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
+
+    // Switch back to Quick PIN and advance fake timers by 60s to verify live recovery
+    fireEvent.click(screen.getByRole('tab', { name: /quick pin/i }));
+    expect(screen.getByLabelText(/quick pin/i)).toBeDisabled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PIN_LOCKOUT_MS);
+    });
+
+    expect(screen.getByLabelText(/quick pin/i)).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /unlock os/i })).not.toBeDisabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Now unlocking with correct PIN succeeds
+    fireEvent.change(screen.getByLabelText(/quick pin/i), { target: { value: '2580' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /unlock os/i }));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('Dashboard Route')).toBeInTheDocument();
   });
 });

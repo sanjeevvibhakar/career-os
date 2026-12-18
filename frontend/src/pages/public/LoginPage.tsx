@@ -2,24 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, ArrowRight, KeyRound, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { MAX_PIN_ATTEMPTS, PIN_REGEX, useAuthStore } from '../../stores/authStore';
+import { extractApiErrorMessage } from '../../services/api';
 import { Card } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 
 type LoginMode = 'password' | 'pin';
-
-function extractErrorMessage(err: unknown, fallback: string): string {
-  if (typeof err === 'object' && err !== null && 'response' in err) {
-    const response = (err as { response?: { data?: { message?: unknown } } }).response;
-    if (typeof response?.data?.message === 'string' && response.data.message.trim().length > 0) {
-      return response.data.message;
-    }
-  }
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message;
-  }
-  return fallback;
-}
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -27,19 +15,21 @@ export const LoginPage: React.FC = () => {
     loginWithPassword,
     unlockWithDevicePin,
     devicePinHash,
+    devicePinSalt,
     token,
     pinLockedUntil,
     user,
     userName,
   } = useAuthStore();
 
-  const hasQuickPin = Boolean(devicePinHash && token);
+  const hasQuickPin = Boolean(devicePinHash && devicePinSalt && token);
   const [mode, setMode] = useState<LoginMode>('password');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     if (!hasQuickPin && mode === 'pin') {
@@ -47,10 +37,29 @@ export const LoginPage: React.FC = () => {
     }
   }, [hasQuickPin, mode]);
 
-  const isPinLocked = pinLockedUntil !== null && Date.now() < pinLockedUntil;
+  useEffect(() => {
+    const current = Date.now();
+    setNow(current);
+    if (pinLockedUntil === null || current >= pinLockedUntil) {
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      const tick = Date.now();
+      setNow(tick);
+      if (tick >= pinLockedUntil) {
+        setError('');
+        window.clearInterval(intervalId);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(intervalId);
+  }, [pinLockedUntil]);
+
+  const isPinLocked = pinLockedUntil !== null && now < pinLockedUntil;
   const remainingLockSeconds =
     isPinLocked && pinLockedUntil !== null
-      ? Math.max(1, Math.ceil((pinLockedUntil - Date.now()) / 1000))
+      ? Math.max(1, Math.ceil((pinLockedUntil - now) / 1000))
       : 0;
 
   const displayName = user?.name || userName || 'Sanjeev';
@@ -75,7 +84,7 @@ export const LoginPage: React.FC = () => {
       await loginWithPassword(trimmedEmail, password);
       navigate('/dashboard');
     } catch (err: unknown) {
-      setError(extractErrorMessage(err, 'Invalid email or password. Please try again.'));
+      setError(extractApiErrorMessage(err, 'Invalid email or password. Please try again.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -124,10 +133,9 @@ export const LoginPage: React.FC = () => {
   };
 
   const alertMessage =
-    error ||
-    (mode === 'pin' && isPinLocked
+    mode === 'pin' && isPinLocked
       ? `Too many failed PIN attempts. Quick PIN is locked for ${remainingLockSeconds}s — please wait or sign in with Email & Password.`
-      : '');
+      : error;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--bg-primary)] px-4 py-8">

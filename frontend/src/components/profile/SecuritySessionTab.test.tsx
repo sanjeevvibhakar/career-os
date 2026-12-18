@@ -92,7 +92,35 @@ describe('SecuritySessionTab', () => {
       });
     });
 
-    expect(await screen.findByText(/password updated/i)).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent(/password updated/i);
+  });
+
+  it('displays API error alert when authApi.changePassword rejects (e.g. 401 incorrect current password)', async () => {
+    const changePasswordSpy = vi.spyOn(authApi, 'changePassword').mockRejectedValueOnce({
+      response: {
+        status: 401,
+        data: { success: false, message: 'Current password is incorrect' },
+      },
+    });
+
+    renderSecurityTab();
+
+    fireEvent.change(screen.getByLabelText(/current password/i), {
+      target: { value: 'WrongCurrent123!' },
+    });
+    fireEvent.change(screen.getByLabelText(/^new password$/i), {
+      target: { value: 'NewStrongPass123!' },
+    });
+    fireEvent.change(screen.getByLabelText(/confirm new password/i), {
+      target: { value: 'NewStrongPass123!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /update password/i }));
+
+    await waitFor(() => {
+      expect(changePasswordSpy).toHaveBeenCalledTimes(1);
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/current password is incorrect/i);
   });
 
   it('shows offline/no-token notice when token is missing', () => {

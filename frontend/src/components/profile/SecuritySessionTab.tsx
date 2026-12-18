@@ -10,28 +10,23 @@ import {
   Trash2,
 } from 'lucide-react';
 import { PIN_REGEX, useAuthStore } from '../../stores/authStore';
-import { authApi } from '../../services/api';
+import { authApi, extractApiErrorMessage } from '../../services/api';
 import { Card } from '../ui/Card';
 import { Input } from '../ui/Input';
 import { Button } from '../ui/Button';
 
-function extractApiError(err: unknown, fallback: string): string {
-  if (typeof err === 'object' && err !== null && 'response' in err) {
-    const response = (err as { response?: { data?: { message?: unknown } } }).response;
-    if (typeof response?.data?.message === 'string' && response.data.message.trim().length > 0) {
-      return response.data.message;
-    }
-  }
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message;
-  }
-  return fallback;
-}
-
 export const SecuritySessionTab: React.FC = () => {
   const navigate = useNavigate();
-  const { token, devicePinHash, setDevicePin, clearDevicePin, lockSession, logout } =
-    useAuthStore();
+  const {
+    token,
+    devicePinHash,
+    devicePinSalt,
+    setDevicePin,
+    clearDevicePin,
+    lockSession,
+    logout,
+  } = useAuthStore();
+  const hasQuickPin = Boolean(devicePinHash && devicePinSalt);
 
   // Password Change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -83,7 +78,7 @@ export const SecuritySessionTab: React.FC = () => {
       setNewPassword('');
       setConfirmPassword('');
     } catch (err: unknown) {
-      setPasswordError(extractApiError(err, 'Unable to update password. Please try again.'));
+      setPasswordError(extractApiErrorMessage(err, 'Unable to update password. Please try again.'));
     } finally {
       setIsChangingPassword(false);
     }
@@ -105,7 +100,7 @@ export const SecuritySessionTab: React.FC = () => {
       setPinInput('');
       setPinSuccess('Offline Quick PIN saved on this device.');
     } catch (err: unknown) {
-      setPinError(extractApiError(err, 'Failed to save device Quick PIN.'));
+      setPinError(extractApiErrorMessage(err, 'Failed to save device Quick PIN.'));
     } finally {
       setIsSavingPin(false);
     }
@@ -143,7 +138,11 @@ export const SecuritySessionTab: React.FC = () => {
             </p>
           </div>
           {passwordSuccess && (
-            <span className="text-xs font-mono font-bold text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20">
+            <span
+              role="status"
+              aria-live="polite"
+              className="text-xs font-mono font-bold text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20"
+            >
               <Check size={13} /> {passwordSuccess}
             </span>
           )}
@@ -244,12 +243,12 @@ export const SecuritySessionTab: React.FC = () => {
           </div>
           <span
             className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg border self-start sm:self-auto ${
-              devicePinHash
+              hasQuickPin
                 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
                 : 'bg-white/5 text-gray-400 border-white/10'
             }`}
           >
-            {devicePinHash ? 'Quick PIN Active' : 'Not Configured'}
+            {hasQuickPin ? 'Quick PIN Active' : 'Not Configured'}
           </span>
         </div>
 
@@ -264,7 +263,11 @@ export const SecuritySessionTab: React.FC = () => {
         )}
 
         {pinSuccess && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs flex items-center gap-2">
+          <div
+            role="status"
+            aria-live="polite"
+            className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs flex items-center gap-2"
+          >
             <Check size={15} className="shrink-0" />
             <span>{pinSuccess}</span>
           </div>
@@ -293,7 +296,7 @@ export const SecuritySessionTab: React.FC = () => {
               Save Quick PIN
             </Button>
 
-            {devicePinHash && (
+            {hasQuickPin && (
               <Button
                 type="button"
                 variant="danger"

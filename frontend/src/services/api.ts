@@ -103,3 +103,19 @@ export const authApi = {
   changePassword: (data: { currentPassword: string; newPassword: string }) =>
     requestData(apiClient.put<ApiMessageResponse>('/auth/password', data)),
 };
+
+/**
+ * Extracts a user-friendly error message from an Axios/Error rejection payload.
+ */
+export function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null && 'response' in err) {
+    const response = (err as { response?: { data?: { message?: unknown } } }).response;
+    if (typeof response?.data?.message === 'string' && response.data.message.trim().length > 0) {
+      return response.data.message;
+    }
+  }
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message;
+  }
+  return fallback;
+}
