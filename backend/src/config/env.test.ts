@@ -47,6 +47,8 @@ describe('loadEnvConfig', () => {
       ownerPassword: 'secret-password',
       ownerName: 'Custom Owner',
       allowRegistration: true,
+      trustProxy: 1,
+      dbSslRejectUnauthorized: true,
     });
   });
 
@@ -95,5 +97,50 @@ describe('loadEnvConfig', () => {
     expect(() =>
       loadEnvConfig({ NODE_ENV: 'test', PORT: '70000' } as NodeJS.ProcessEnv)
     ).toThrow(/PORT/);
+  });
+
+  it('parses TRUST_PROXY defaults and explicit values', () => {
+    const devDefault = loadEnvConfig({ NODE_ENV: 'test' } as NodeJS.ProcessEnv);
+    expect(devDefault.trustProxy).toBe(false);
+
+    const prodDefault = loadEnvConfig({
+      NODE_ENV: 'production',
+      JWT_SECRET: 'a'.repeat(32),
+    } as NodeJS.ProcessEnv);
+    expect(prodDefault.trustProxy).toBe(1);
+
+    expect(
+      loadEnvConfig({ NODE_ENV: 'test', TRUST_PROXY: 'true' } as NodeJS.ProcessEnv).trustProxy
+    ).toBe(true);
+    expect(
+      loadEnvConfig({ NODE_ENV: 'test', TRUST_PROXY: 'false' } as NodeJS.ProcessEnv).trustProxy
+    ).toBe(false);
+    expect(
+      loadEnvConfig({ NODE_ENV: 'test', TRUST_PROXY: '2' } as NodeJS.ProcessEnv).trustProxy
+    ).toBe(2);
+    expect(
+      loadEnvConfig({ NODE_ENV: 'test', TRUST_PROXY: '0' } as NodeJS.ProcessEnv).trustProxy
+    ).toBe(0);
+
+    expect(() =>
+      loadEnvConfig({ NODE_ENV: 'test', TRUST_PROXY: 'invalid' } as NodeJS.ProcessEnv)
+    ).toThrow(/TRUST_PROXY/);
+    expect(() =>
+      loadEnvConfig({ NODE_ENV: 'test', TRUST_PROXY: '-1' } as NodeJS.ProcessEnv)
+    ).toThrow(/TRUST_PROXY/);
+  });
+
+  it('parses DB_SSL_REJECT_UNAUTHORIZED defaulting to true and false only when "false"', () => {
+    expect(
+      loadEnvConfig({ NODE_ENV: 'test' } as NodeJS.ProcessEnv).dbSslRejectUnauthorized
+    ).toBe(true);
+    expect(
+      loadEnvConfig({ NODE_ENV: 'test', DB_SSL_REJECT_UNAUTHORIZED: 'true' } as NodeJS.ProcessEnv)
+        .dbSslRejectUnauthorized
+    ).toBe(true);
+    expect(
+      loadEnvConfig({ NODE_ENV: 'test', DB_SSL_REJECT_UNAUTHORIZED: 'false' } as NodeJS.ProcessEnv)
+        .dbSslRejectUnauthorized
+    ).toBe(false);
   });
 });

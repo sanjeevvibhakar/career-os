@@ -2,30 +2,40 @@ import bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
 import type { EnvConfig } from './config/env.js';
 
+export const BCRYPT_ROUNDS = 12;
+
+const LOCAL_DB_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
 /**
  * Creates a PostgreSQL connection pool when a connection string is configured,
  * or returns `null` to run in DB-less mode.
  */
-export function createDbPool(connectionString?: string): Pool | null {
+export function createDbPool(connectionString?: string, rejectUnauthorized = true): Pool | null {
   const normalized = connectionString?.trim();
   if (!normalized) {
     return null;
   }
 
-  const useSsl =
-    !normalized.includes('localhost') &&
-    !normalized.includes('127.0.0.1') &&
-    !normalized.includes('sslmode=disable');
+  const parsed = new URL(normalized);
+  const hostname = parsed.hostname.toLowerCase();
+  const sslDisabled = parsed.searchParams.get('sslmode') === 'disable';
+  const useSsl = !LOCAL_DB_HOSTS.has(hostname) && !sslDisabled;
 
-  return new Pool({
+  const pool = new Pool({
     connectionString: normalized,
-    ssl: useSsl ? { rejectUnauthorized: false } : false,
+    ssl: useSsl ? { rejectUnauthorized } : false,
   });
+
+  pool.on('error', (err) => {
+    console.error('PostgreSQL pool error:', err);
+  });
+
+  return pool;
 }
 
 /**
- * Initializes PostgreSQL tables, applies idempotent column migrations, and seeds
- * the owner account when the `users` table is empty.
+ * Initializes PostgreSQL tables, applies idempotent column migrations and indexes,
+ * and seeds the owner account when the `users` table is empty.
  */
 export async function initDb(pool: Pool | null, env: EnvConfig): Promise<void> {
   if (!pool) {
@@ -51,6 +61,8 @@ export async function initDb(pool: Pool | null, env: EnvConfig): Promise<void> {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(32) NOT NULL DEFAULT 'OWNER';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
 
+      CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_idx ON users (LOWER(email));
+
       CREATE TABLE IF NOT EXISTS sync_modules (
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         module_key VARCHAR(40) NOT NULL,
@@ -68,7 +80,7 @@ export async function initDb(pool: Pool | null, env: EnvConfig): Promise<void> {
       const userCount = Number(countRes.rows[0]?.count ?? 0);
 
       if (userCount === 0) {
-        const passwordHash = await bcrypt.hash(env.ownerPassword, 12);
+        const passwordHash = await bcrypt.hash(env.ownerPassword, BCRYPT_ROUNDS);
         await client.query(
           `INSERT INTO users (email, password_hash, name, role)
            VALUES ($1, $2, $3, 'OWNER')

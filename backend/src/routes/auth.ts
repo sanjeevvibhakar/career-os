@@ -4,24 +4,34 @@ import jwt from 'jsonwebtoken';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { EnvConfig } from '../config/env.js';
+import { BCRYPT_ROUNDS } from '../db.js';
 import type { AuthenticatedRequest } from '../middleware/auth.js';
 
-const BCRYPT_ROUNDS = 12;
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('dummy-timing-guard-password', BCRYPT_ROUNDS);
+
+const strongPasswordSchema = z
+  .string()
+  .min(10)
+  .max(72)
+  .refine(
+    (password) => Buffer.byteLength(password, 'utf8') <= 72 && password.trim().length > 0,
+    { message: 'Password must be non-whitespace and at most 72 UTF-8 bytes' }
+  );
 
 export const loginSchema = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().email().max(255),
   password: z.string().min(1),
 });
 
 export const registerSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  email: z.string().trim().email(),
-  password: z.string().min(10).max(128),
+  email: z.string().trim().email().max(255),
+  password: strongPasswordSchema,
 });
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1),
-  newPassword: z.string().min(10).max(128),
+  newPassword: strongPasswordSchema,
 });
 
 export interface UserRecord {
@@ -39,7 +49,7 @@ export interface PublicUser {
   role: string;
 }
 
-interface UserStore {
+export interface UserStore {
   findByEmail(email: string): Promise<UserRecord | null>;
   findById(id: number): Promise<UserRecord | null>;
   createUser(input: {
@@ -78,6 +88,10 @@ function toPublicUser(user: UserRecord): PublicUser {
   };
 }
 
+function isPgUniqueViolation(err: unknown): boolean {
+  return (err as { code?: string } | null)?.code === '23505';
+}
+
 function signAuthToken(user: UserRecord, env: EnvConfig): string {
   return jwt.sign(
     { userId: user.id, email: user.email, role: user.role },
@@ -89,7 +103,29 @@ function signAuthToken(user: UserRecord, env: EnvConfig): string {
   );
 }
 
-function createPostgresUserStore(pool: Pool): UserStore {
+function buildAuthResponse(user: UserRecord, env: EnvConfig) {
+  return {
+    success: true,
+    data: {
+      token: signAuthToken(user, env),
+      user: toPublicUser(user),
+    },
+  };
+}
+
+function requireUserId(req: AuthenticatedRequest, res: Response): number | null {
+  const userId = req.user?.userId;
+  if (!userId) {
+    res.status(401).json({ success: false, message: 'Authentication required' });
+    return null;
+  }
+  return userId;
+}
+
+/**
+ * Creates a PostgreSQL-backed `UserStore` using parameterized queries.
+ */
+export function createPostgresUserStore(pool: Pool): UserStore {
   return {
     async findByEmail(email: string): Promise<UserRecord | null> {
       const result = await pool.query<UserRow>(
@@ -127,8 +163,7 @@ function createPostgresUserStore(pool: Pool): UserStore {
         const row = result.rows[0];
         return row ? mapUserRow(row) : null;
       } catch (err) {
-        const pgErr = err as { code?: string };
-        if (pgErr?.code === '23505') {
+        if (isPgUniqueViolation(err)) {
           return null;
         }
         throw err;
@@ -235,25 +270,17 @@ export async function createAuthRouter({
 
       const email = parsed.data.email.toLowerCase();
       const user = await userStore.findByEmail(email);
-      if (!user) {
+      const passwordValid = await bcrypt.compare(
+        parsed.data.password,
+        user ? user.passwordHash : DUMMY_PASSWORD_HASH
+      );
+
+      if (!user || !passwordValid) {
         res.status(401).json({ success: false, message: 'Invalid email or password' });
         return;
       }
 
-      const passwordValid = await bcrypt.compare(parsed.data.password, user.passwordHash);
-      if (!passwordValid) {
-        res.status(401).json({ success: false, message: 'Invalid email or password' });
-        return;
-      }
-
-      const token = signAuthToken(user, env);
-      res.status(200).json({
-        success: true,
-        data: {
-          token,
-          user: toPublicUser(user),
-        },
-      });
+      res.status(200).json(buildAuthResponse(user, env));
     } catch (err) {
       next(err);
     }
@@ -270,7 +297,7 @@ export async function createAuthRouter({
       if (!parsed.success) {
         res.status(400).json({
           success: false,
-          message: 'Valid name, email, and password (at least 10 characters) are required',
+          message: 'Valid name, email, and non-whitespace password (10-72 bytes) are required',
         });
         return;
       }
@@ -301,14 +328,7 @@ export async function createAuthRouter({
         return;
       }
 
-      const token = signAuthToken(created, env);
-      res.status(201).json({
-        success: true,
-        data: {
-          token,
-          user: toPublicUser(created),
-        },
-      });
+      res.status(201).json(buildAuthResponse(created, env));
     } catch (err) {
       next(err);
     }
@@ -316,9 +336,8 @@ export async function createAuthRouter({
 
   router.get('/me', requireAuth, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      const userId = req.user?.userId;
+      const userId = requireUserId(req, res);
       if (!userId) {
-        res.status(401).json({ success: false, message: 'Authentication required' });
         return;
       }
 
@@ -337,50 +356,54 @@ export async function createAuthRouter({
     }
   });
 
-  router.put('/password', requireAuth, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    try {
-      const userId = req.user?.userId;
-      if (!userId) {
-        res.status(401).json({ success: false, message: 'Authentication required' });
-        return;
-      }
+  router.put(
+    '/password',
+    authRateLimiter,
+    requireAuth,
+    async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+      try {
+        const userId = requireUserId(req, res);
+        if (!userId) {
+          return;
+        }
 
-      const parsed = changePasswordSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({
-          success: false,
-          message: 'Current password and a new password (at least 10 characters) are required',
+        const parsed = changePasswordSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({
+            success: false,
+            message: 'Current password and a non-whitespace new password (10-72 bytes) are required',
+          });
+          return;
+        }
+
+        const user = await userStore.findById(userId);
+        if (!user) {
+          res.status(404).json({ success: false, message: 'User not found' });
+          return;
+        }
+
+        const matches = await bcrypt.compare(parsed.data.currentPassword, user.passwordHash);
+        if (!matches) {
+          res.status(401).json({ success: false, message: 'Current password is incorrect' });
+          return;
+        }
+
+        const newHash = await bcrypt.hash(parsed.data.newPassword, BCRYPT_ROUNDS);
+        const updated = await userStore.updatePassword(user.id, newHash);
+        if (!updated) {
+          res.status(404).json({ success: false, message: 'User not found' });
+          return;
+        }
+
+        res.status(200).json({
+          success: true,
+          message: 'Password updated successfully',
         });
-        return;
+      } catch (err) {
+        next(err);
       }
-
-      const user = await userStore.findById(userId);
-      if (!user) {
-        res.status(404).json({ success: false, message: 'User not found' });
-        return;
-      }
-
-      const matches = await bcrypt.compare(parsed.data.currentPassword, user.passwordHash);
-      if (!matches) {
-        res.status(401).json({ success: false, message: 'Current password is incorrect' });
-        return;
-      }
-
-      const newHash = await bcrypt.hash(parsed.data.newPassword, BCRYPT_ROUNDS);
-      const updated = await userStore.updatePassword(user.id, newHash);
-      if (!updated) {
-        res.status(404).json({ success: false, message: 'User not found' });
-        return;
-      }
-
-      res.status(200).json({
-        success: true,
-        message: 'Password updated successfully',
-      });
-    } catch (err) {
-      next(err);
     }
-  });
+  );
 
   return router;
 }

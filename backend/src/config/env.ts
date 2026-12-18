@@ -13,6 +13,8 @@ export interface EnvConfig {
   ownerPassword: string | undefined;
   ownerName: string;
   allowRegistration: boolean;
+  trustProxy: boolean | number;
+  dbSslRejectUnauthorized: boolean;
 }
 
 const VALID_NODE_ENVS: ReadonlySet<NodeEnv> = new Set(['development', 'production', 'test']);
@@ -55,6 +57,26 @@ function parseCorsOrigins(rawCorsOrigins: string | undefined): string[] {
   return origins.length > 0 ? origins : [DEFAULT_CORS_ORIGIN];
 }
 
+function parseTrustProxy(rawTrustProxy: string | undefined, nodeEnv: NodeEnv): boolean | number {
+  const normalized = rawTrustProxy?.trim().toLowerCase();
+  if (!normalized) {
+    return nodeEnv === 'production' ? 1 : false;
+  }
+  if (normalized === 'true') {
+    return true;
+  }
+  if (normalized === 'false') {
+    return false;
+  }
+  const hops = Number(normalized);
+  if (Number.isInteger(hops) && hops >= 0) {
+    return hops;
+  }
+  throw new Error(
+    `Invalid TRUST_PROXY: "${rawTrustProxy}". Expected "true", "false", or a non-negative integer.`
+  );
+}
+
 /**
  * Loads and validates runtime environment configuration, failing fast in production
  * when required security settings (such as a strong JWT_SECRET) are missing or invalid.
@@ -85,5 +107,7 @@ export function loadEnvConfig(rawEnv: NodeJS.ProcessEnv = process.env): EnvConfi
     ownerPassword: rawEnv.OWNER_PASSWORD || undefined,
     ownerName: rawEnv.OWNER_NAME?.trim() || 'Sanjeev Vibhakar',
     allowRegistration: rawEnv.ALLOW_REGISTRATION === 'true',
+    trustProxy: parseTrustProxy(rawEnv.TRUST_PROXY, nodeEnv),
+    dbSslRejectUnauthorized: rawEnv.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== 'false',
   };
 }

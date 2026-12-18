@@ -20,6 +20,7 @@ export async function createApp({ env, dbPool }: CreateAppOptions): Promise<Expr
   const app = express();
   const allowedOrigins = new Set(env.corsOrigins);
 
+  app.set('trust proxy', env.trustProxy);
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(
@@ -64,8 +65,7 @@ export async function createApp({ env, dbPool }: CreateAppOptions): Promise<Expr
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    const syntaxErr = err as { type?: string; status?: number };
-    if (syntaxErr?.type === 'entity.parse.failed' || syntaxErr?.status === 400) {
+    if (err instanceof SyntaxError && 'body' in err) {
       res.status(400).json({ success: false, message: 'Invalid JSON request body' });
       return;
     }

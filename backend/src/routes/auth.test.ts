@@ -1,8 +1,12 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import type { Pool } from 'pg';
 import { createApp } from '../app.js';
 import { loadEnvConfig, type EnvConfig } from '../config/env.js';
+import { createDbPool, initDb } from '../db.js';
+import { createPostgresUserStore } from './auth.js';
 
 function createTestEnv(overrides: Partial<EnvConfig> = {}): EnvConfig {
   const base = loadEnvConfig({
@@ -226,5 +230,186 @@ describe('Auth routes, CORS, and protected endpoints integration', () => {
       .set('Access-Control-Request-Method', 'POST');
     expect(preflightDisallowedRes.status).toBeLessThan(500);
     expect(preflightDisallowedRes.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('applies trust proxy setting, returns 429 on PUT /api/auth/password rate limit, and returns 400 on malformed JSON', async () => {
+    const env = createTestEnv({ trustProxy: 1 });
+    const app = await createApp({ env, dbPool: null });
+    expect(app.get('trust proxy')).toBe(1);
+
+    const malformedRes = await request(app)
+      .post('/api/auth/login')
+      .set('Content-Type', 'application/json')
+      .send('{"email": "owner@careeros.dev",');
+    expect(malformedRes.status).toBe(400);
+    expect(malformedRes.body).toEqual({
+      success: false,
+      message: 'Invalid JSON request body',
+    });
+
+    const token = jwt.sign(
+      { userId: 1, email: 'owner@careeros.dev', role: 'OWNER' },
+      env.jwtSecret,
+      { algorithm: 'HS256', expiresIn: '1h' }
+    );
+
+    const passwordApp = await createApp({ env: createTestEnv(), dbPool: null });
+    for (let i = 0; i < 10; i += 1) {
+      const res = await request(passwordApp)
+        .put('/api/auth/password')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ currentPassword: 'WrongPassword123!', newPassword: 'ValidNewPassword123!' });
+      expect(res.status).toBe(401);
+    }
+
+    const limitedRes = await request(passwordApp)
+      .put('/api/auth/password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ currentPassword: 'WrongPassword123!', newPassword: 'ValidNewPassword123!' });
+    expect(limitedRes.status).toBe(429);
+    expect(limitedRes.body.success).toBe(false);
+  });
+
+  it('enforces bcrypt 72-byte UTF-8 ceiling and non-whitespace password rules', async () => {
+    const env = createTestEnv({ allowRegistration: true });
+    const app = await createApp({ env, dbPool: null });
+
+    const whitespacePwRes = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'Whitespace User', email: 'ws@careeros.dev', password: '            ' });
+    expect(whitespacePwRes.status).toBe(400);
+
+    // 25 four-byte emojis = 25 UTF-16 code units * 2 = 50 length, 100 UTF-8 bytes (> 72)
+    const multiByteTooLong = '😀'.repeat(25);
+    const utf8OverflowRes = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'Emoji User', email: 'emoji@careeros.dev', password: multiByteTooLong });
+    expect(utf8OverflowRes.status).toBe(400);
+
+    const token = jwt.sign(
+      { userId: 1, email: 'owner@careeros.dev', role: 'OWNER' },
+      env.jwtSecret,
+      { algorithm: 'HS256', expiresIn: '1h' }
+    );
+    const changeWhitespaceRes = await request(app)
+      .put('/api/auth/password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ currentPassword: 'OwnerPassword123!', newPassword: '            ' });
+    expect(changeWhitespaceRes.status).toBe(400);
+  });
+});
+
+describe('Database pool, initialization, and PostgreSQL user store unit tests', () => {
+  it('parses connection string hostnames and SSL options in createDbPool', async () => {
+    expect(createDbPool(undefined)).toBeNull();
+    expect(createDbPool('   ')).toBeNull();
+
+    const localPool = createDbPool('postgres://user:pass@localhost:5432/careeros');
+    expect(localPool).not.toBeNull();
+    expect(localPool!.options.ssl).toBe(false);
+    expect(localPool!.listenerCount('error')).toBeGreaterThanOrEqual(1);
+    await localPool!.end();
+
+    const ipv4LocalPool = createDbPool('postgres://user:pass@127.0.0.1:5432/careeros');
+    expect(ipv4LocalPool!.options.ssl).toBe(false);
+    await ipv4LocalPool!.end();
+
+    const ipv6LocalPool = createDbPool('postgres://user:pass@[::1]:5432/careeros');
+    expect(ipv6LocalPool!.options.ssl).toBe(false);
+    await ipv6LocalPool!.end();
+
+    const remotePoolStrict = createDbPool('postgres://user:pass@db.example.com:5432/careeros?host=localhost');
+    expect(remotePoolStrict!.options.ssl).toEqual({ rejectUnauthorized: true });
+    await remotePoolStrict!.end();
+
+    const remotePoolRelaxed = createDbPool('postgres://user:pass@db.example.com:5432/careeros', false);
+    expect(remotePoolRelaxed!.options.ssl).toEqual({ rejectUnauthorized: false });
+    await remotePoolRelaxed!.end();
+
+    const sslDisabledPool = createDbPool('postgres://user:pass@db.example.com:5432/careeros?sslmode=disable');
+    expect(sslDisabledPool!.options.ssl).toBe(false);
+    await sslDisabledPool!.end();
+  });
+
+  it('initializes schema and seeds owner account when users table is empty', async () => {
+    const queryMock = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [] }) // DDL
+      .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // COUNT(*)
+      .mockResolvedValueOnce({ rows: [] }); // INSERT owner
+    const releaseMock = vi.fn();
+    const mockPool = {
+      connect: vi.fn().mockResolvedValue({
+        query: queryMock,
+        release: releaseMock,
+      }),
+    } as unknown as Pool;
+
+    const env = createTestEnv();
+    await initDb(mockPool, env);
+
+    expect(queryMock).toHaveBeenCalledTimes(3);
+    expect(queryMock.mock.calls[0][0]).toContain('CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_idx');
+    expect(queryMock.mock.calls[1][0]).toContain('SELECT COUNT(*) AS count FROM users');
+    expect(queryMock.mock.calls[2][0]).toContain('INSERT INTO users');
+
+    const insertParams = queryMock.mock.calls[2][1] as string[];
+    expect(insertParams[0]).toBe('owner@careeros.dev');
+    expect(insertParams[2]).toBe('Sanjeev Vibhakar');
+    expect(await bcrypt.compare('OwnerPassword123!', insertParams[1])).toBe(true);
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('executes parameterized queries in createPostgresUserStore and handles duplicate emails', async () => {
+    const queryMock = vi.fn();
+    const mockPool = { query: queryMock } as unknown as Pool;
+    const store = createPostgresUserStore(mockPool);
+
+    queryMock.mockResolvedValueOnce({
+      rows: [{ id: 1, email: 'owner@careeros.dev', name: 'Owner', role: 'OWNER', password_hash: 'hash' }],
+    });
+    const foundByEmail = await store.findByEmail('Owner@CareerOS.dev');
+    expect(foundByEmail).toEqual({
+      id: 1,
+      email: 'owner@careeros.dev',
+      name: 'Owner',
+      role: 'OWNER',
+      passwordHash: 'hash',
+    });
+    expect(queryMock.mock.calls[0][1]).toEqual(['owner@careeros.dev']);
+
+    queryMock.mockResolvedValueOnce({
+      rows: [{ id: 1, email: 'owner@careeros.dev', name: 'Owner', role: 'OWNER', password_hash: 'hash' }],
+    });
+    const foundById = await store.findById(1);
+    expect(foundById?.id).toBe(1);
+    expect(queryMock.mock.calls[1][1]).toEqual([1]);
+
+    queryMock.mockResolvedValueOnce({
+      rows: [{ id: 2, email: 'user@careeros.dev', name: 'User', role: 'USER', password_hash: 'h2' }],
+    });
+    const created = await store.createUser({
+      email: 'User@CareerOS.dev',
+      name: 'User',
+      role: 'USER',
+      passwordHash: 'h2',
+    });
+    expect(created?.id).toBe(2);
+    expect(queryMock.mock.calls[2][1]).toEqual(['user@careeros.dev', 'h2', 'User', 'USER']);
+
+    const dupError = Object.assign(new Error('duplicate key'), { code: '23505' });
+    queryMock.mockRejectedValueOnce(dupError);
+    const duplicate = await store.createUser({
+      email: 'user@careeros.dev',
+      name: 'User',
+      role: 'USER',
+      passwordHash: 'h2',
+    });
+    expect(duplicate).toBeNull();
+
+    queryMock.mockResolvedValueOnce({ rowCount: 1 });
+    const updated = await store.updatePassword(1, 'new-hash');
+    expect(updated).toBe(true);
+    expect(queryMock.mock.calls[4][1]).toEqual(['new-hash', 1]);
   });
 });
