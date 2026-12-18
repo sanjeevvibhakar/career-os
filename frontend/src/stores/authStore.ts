@@ -34,8 +34,6 @@ export interface AuthState extends PersistedAuthState {
   logout: () => void;
   handleUnauthorized: () => void;
   loadUser: () => void;
-  /** @deprecated Legacy local PIN login removed; always returns false until LoginPage UI is updated. */
-  login: (pin: string) => boolean;
 }
 
 const INITIAL_AUTH_DATA: PersistedAuthState = {
@@ -224,8 +222,6 @@ export const useAuthStore = create<AuthState>()(
       loadUser: () => {
         // No-op; Zustand persist middleware handles state rehydration
       },
-
-      login: (_pin: string) => false,
     }),
     {
       name: AUTH_STORAGE_KEY,

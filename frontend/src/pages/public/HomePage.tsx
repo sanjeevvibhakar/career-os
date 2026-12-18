@@ -91,8 +91,16 @@ export const HomePage: React.FC = () => {
           >
             <Lock size={15} className="text-purple-400" />
             <span>Launch Career OS</span>
-            <span className="text-[10px] sm:text-xs px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono">PIN: 1234</span>
+            <span className="text-[10px] sm:text-xs px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono">Owner Auth</span>
           </button>
+
+          <Link
+            to="/demo"
+            className="px-6 sm:px-7 py-3 sm:py-3.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-semibold transition-all flex items-center gap-2 text-xs sm:text-sm"
+          >
+            <Sparkles size={16} className="text-emerald-400" />
+            <span>Recruiter Live Demo</span>
+          </Link>
         </div>
 
         {/* ========================================================================= */}
@@ -525,8 +533,15 @@ export const HomePage: React.FC = () => {
               className="px-8 py-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold transition-all shadow-xl shadow-blue-500/25 flex items-center justify-center gap-2"
             >
               <Lock size={16} />
-              <span>Launch Dashboard (PIN: 1234)</span>
+              <span>Launch Dashboard</span>
             </button>
+            <Link
+              to="/demo"
+              className="px-6 py-4 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-semibold transition-all flex items-center justify-center gap-2"
+            >
+              <Sparkles size={16} />
+              <span>Explore Demo</span>
+            </Link>
             <Link
               to="/projects"
               className="px-6 py-4 rounded-xl glass-panel text-gray-300 hover:text-white font-medium hover:border-white/20 transition-all flex items-center justify-center"

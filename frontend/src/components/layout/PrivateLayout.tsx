@@ -11,7 +11,7 @@ export const PrivateLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const { logout, userName } = useAuthStore();
+  const { logout, user, userName } = useAuthStore();
 
   const handleLogout = () => {
     logout();
@@ -191,7 +191,7 @@ export const PrivateLayout: React.FC = () => {
       {/* Bottom Footer Actions */}
       <div className="p-4 border-t border-[var(--border)] space-y-1 bg-[var(--bg-secondary)]">
         <div className="px-3 py-1.5 text-xs text-gray-400 font-medium truncate">
-          Logged in as <span className="text-gray-200">{userName || 'Sanjeev'}</span>
+          Logged in as <span className="text-gray-200">{user?.name || userName || 'Sanjeev'}</span>
         </div>
         {bottomItems.map((item) => (
           <Link

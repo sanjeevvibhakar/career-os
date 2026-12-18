@@ -18,7 +18,7 @@ import { soundService } from '../../services/soundService';
 
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
-  const { userName } = useAuthStore();
+  const { user, userName } = useAuthStore();
   const dailyPlannerStore = useDailyPlannerStore();
   const dailyStore = useDailyStore();
   const dsaStore = useDsaStore();
@@ -134,7 +134,7 @@ export const DashboardPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-blue-500 animate-pulse" />
             <h1 className="text-lg sm:text-xl font-black text-white tracking-tight">
-              {greeting}, {userName || 'Sanjeev'}
+              {greeting}, {user?.name || userName || 'Sanjeev'}
             </h1>
           </div>
           <p className="text-xs text-gray-400 font-mono mt-0.5">

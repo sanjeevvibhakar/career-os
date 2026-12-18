@@ -422,8 +422,8 @@ describe('authStore & apiClient auth integration', () => {
     expect(state.isAuthenticated).toBe(true);
   });
 
-  it('rejects legacy hardcoded 1234 PIN login and clears legacy v0/v1 state during migration', () => {
-    expect(useAuthStore.getState().login('1234')).toBe(false);
+  it('removes legacy hardcoded 1234 PIN login and clears legacy v0/v1 state during migration', () => {
+    expect('login' in useAuthStore.getState()).toBe(false);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
 
     const migrate = useAuthStore.persist.getOptions().migrate;

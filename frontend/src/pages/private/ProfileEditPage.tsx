@@ -16,11 +16,12 @@ import {
   type PortfolioExperience 
 } from '../../stores/portfolioStore';
 import { useCareerStore } from '../../stores/careerStore';
+import { SecuritySessionTab } from '../../components/profile/SecuritySessionTab';
 
 export const ProfileEditPage: React.FC = () => {
   const portfolioStore = usePortfolioStore();
   const careerStore = useCareerStore();
-  const [activeTab, setActiveTab] = useState<'career' | 'profile' | 'projects' | 'skills' | 'experience'>('career');
+  const [activeTab, setActiveTab] = useState<'career' | 'profile' | 'projects' | 'skills' | 'experience' | 'security'>('career');
 
   // Career Form state
   const [careerForm, setCareerForm] = useState(careerStore.profile);
@@ -308,6 +309,18 @@ export const ProfileEditPage: React.FC = () => {
         >
           <Layers size={15} />
           <span>Work Experience ({portfolioStore.experiences.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('security')}
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all flex-shrink-0 cursor-pointer ${
+            activeTab === 'security'
+              ? 'bg-blue-600/20 text-blue-400 border border-blue-500/40 shadow-sm'
+              : 'text-gray-400 hover:text-white hover:bg-white/5'
+          }`}
+        >
+          <ShieldCheck size={15} />
+          <span>Security & Session</span>
         </button>
       </div>
 
@@ -737,6 +750,9 @@ export const ProfileEditPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* TAB 5: SECURITY & SESSION */}
+      {activeTab === 'security' && <SecuritySessionTab />}
 
       {/* --- MODALS --- */}
 
