@@ -7,12 +7,13 @@ import {
 import { useDsaStore, type DsaAttempt, type FsrsRating } from '../../stores/dsaStore';
 import { MASTER_ROADMAP_TOPICS, type MasterRoadmapTopic } from '../../data/masterRoadmapData';
 import { DSA_PROBLEMS, type DsaProblemSeed } from '../../data/dsaProblems';
+import { Pattern36Sheet } from '../../components/dsa/Pattern36Sheet';
 import { soundService } from '../../services/soundService';
 
 export const DSATrackerPage: React.FC = () => {
   const dsaStore = useDsaStore();
 
-  const [activeTab, setActiveTab] = useState<'ROADMAP' | 'PROBLEMS' | 'REVISIONS'>('ROADMAP');
+  const [activeTab, setActiveTab] = useState<'PATTERNS_36' | 'ROADMAP' | 'PROBLEMS' | 'REVISIONS'>('PATTERNS_36');
   const [selectedTopicOrder, setSelectedTopicOrder] = useState<number>(4); // Default to Hashing (Topic 4)
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDifficulty, setSelectedDifficulty] = useState<string>('ALL');
@@ -166,7 +167,7 @@ export const DSATrackerPage: React.FC = () => {
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-gray-400 mt-1">
-              17-step industry learning sequence from Diagnostic Assessment to Timed Mock Interviews.
+              36-Pattern A–Z weekly sheet (Jan 1 start), 17-topic curriculum, and Java FSRS spaced repetition.
             </p>
           </div>
 
@@ -204,7 +205,18 @@ export const DSATrackerPage: React.FC = () => {
         )}
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1.5 pt-2 border-t border-white/5 text-xs font-mono">
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5 text-xs font-mono">
+          <button
+            onClick={() => setActiveTab('PATTERNS_36')}
+            className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+              activeTab === 'PATTERNS_36'
+                ? 'bg-purple-600 text-white shadow-sm'
+                : 'text-gray-400 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            1. 36-Pattern A–Z Sheet (Weekly)
+          </button>
+
           <button
             onClick={() => setActiveTab('ROADMAP')}
             className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
@@ -213,7 +225,7 @@ export const DSATrackerPage: React.FC = () => {
                 : 'text-gray-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            1. 17-Topic Master Sequence
+            2. 17-Topic Sequence
           </button>
 
           <button
@@ -224,7 +236,7 @@ export const DSATrackerPage: React.FC = () => {
                 : 'text-gray-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            2. Problem Bank ({DSA_PROBLEMS.length})
+            3. Problem Bank ({DSA_PROBLEMS.length})
           </button>
 
           <button
@@ -235,7 +247,7 @@ export const DSATrackerPage: React.FC = () => {
                 : 'text-gray-400 hover:text-white hover:bg-white/5'
             }`}
           >
-            <span>3. FSRS Queue &amp; Mistake Vault</span>
+            <span>4. FSRS Queue &amp; Mistake Vault</span>
             {stats.dueRevisionsCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500/30 text-amber-300 font-bold">
                 {stats.dueRevisionsCount}
@@ -246,7 +258,17 @@ export const DSATrackerPage: React.FC = () => {
       </header>
 
       {/* ======================================================= */}
-      {/* TAB 1: 17-TOPIC MASTER ROADMAP SEQUENCE */}
+      {/* TAB 1: 36-PATTERN A-Z WEEKLY STUDY SHEET */}
+      {/* ======================================================= */}
+      {activeTab === 'PATTERNS_36' && (
+        <Pattern36Sheet
+          solvedProblemIds={solvedProblemIds}
+          onLogProblem={handleOpenLogModal}
+        />
+      )}
+
+      {/* ======================================================= */}
+      {/* TAB 2: 17-TOPIC MASTER ROADMAP SEQUENCE */}
       {/* ======================================================= */}
       {activeTab === 'ROADMAP' && (
         <section className="space-y-4">

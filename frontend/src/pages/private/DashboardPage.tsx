@@ -14,6 +14,7 @@ import {
 import { useDailyStore } from '../../stores/dailyStore';
 import { useDsaStore } from '../../stores/dsaStore';
 import { MASTER_ROADMAP_TOPICS, type RoadmapTrack, type TopicStatus } from '../../data/masterRoadmapData';
+import { TodayPatternWidget } from '../../components/dsa/TodayPatternWidget';
 import { soundService } from '../../services/soundService';
 
 export const DashboardPage: React.FC = () => {
@@ -372,6 +373,11 @@ export const DashboardPage: React.FC = () => {
         </section>
       ) : (
         <>
+
+      {/* ========================================================= */}
+      {/* TODAY'S 36-PATTERN DSA FOCUS (WHAT TO SOLVE TODAY) */}
+      {/* ========================================================= */}
+      <TodayPatternWidget />
 
       {/* ========================================================= */}
       {/* C. SIMPLE COMPLETION TRACKER */}

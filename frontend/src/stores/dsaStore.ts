@@ -178,7 +178,9 @@ export interface DsaState {
   attempts: DsaAttempt[];
   revisions: DsaRevision[];
   fsrsCards: Record<number, FsrsCard>;
+  planStartDate: string; // YYYY-MM-DD (default: 2027-01-01)
   
+  setPlanStartDate: (dateStr: string) => void;
   addCustomProblem: (problem: Omit<DsaProblemSeed, 'id'>) => number;
   logAttempt: (problemId: number, data: Omit<DsaAttempt, 'id' | 'problemId' | 'attemptNumber' | 'attemptedAt'>) => void;
   completeRevision: (revisionId: string, timeTakenMin: number, confidence: number, performance?: 'PASS_FIRST_TRY' | 'STRUGGLED' | 'FAILED') => void;
@@ -212,10 +214,17 @@ export const useDsaStore = create<DsaState>()(
       attempts: [],
       revisions: [],
       fsrsCards: {},
+      planStartDate: '2027-01-01',
+
+      setPlanStartDate: (dateStr) => {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+          set({ planStartDate: dateStr });
+        }
+      },
 
       addCustomProblem: (problem) => {
         const state = get();
-        const maxId = state.problems.reduce((max, p) => Math.max(max, p.id), 0);
+        const maxId = state.problems.reduce((max, p) => Math.max(max, p.id), 999);
         const newId = maxId + 1;
         const newProblem: DsaProblemSeed = {
           ...problem,
@@ -575,20 +584,28 @@ export const useDsaStore = create<DsaState>()(
     }),
     {
       name: 'career-os-dsa',
-      version: 4,
+      version: 5,
       migrate: (persistedState: any) => {
+        const seedIds = new Set(DSA_PROBLEMS.map((p) => p.id));
+        const customProblems = Array.isArray(persistedState?.problems)
+          ? persistedState.problems.filter((p: DsaProblemSeed) => !seedIds.has(p.id))
+          : [];
         return {
           ...persistedState,
           topics: DSA_TOPICS,
-          problems: DSA_PROBLEMS,
+          problems: [...DSA_PROBLEMS, ...customProblems],
           fsrsCards: persistedState?.fsrsCards || {},
+          planStartDate: persistedState?.planStartDate || '2027-01-01',
         };
       },
       onRehydrateStorage: () => (state) => {
         if (state) {
-          state.problems = DSA_PROBLEMS;
+          const seedIds = new Set(DSA_PROBLEMS.map((p) => p.id));
+          const customProblems = (state.problems || []).filter((p) => !seedIds.has(p.id));
+          state.problems = [...DSA_PROBLEMS, ...customProblems];
           state.topics = DSA_TOPICS;
           if (!state.fsrsCards) state.fsrsCards = {};
+          if (!state.planStartDate) state.planStartDate = '2027-01-01';
         }
       }
     }
